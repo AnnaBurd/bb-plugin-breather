@@ -12,7 +12,7 @@ import {
   type Sensitivity,
 } from "../core/nudge.ts";
 import type { Status } from "../core/report.ts";
-import { buildRoutine, type ActivityStyle, type PostureSetting } from "../core/routine.ts";
+import { pickActivity, type ActivityStyle, type PostureSetting } from "../core/routine.ts";
 import type { BreakPlan, NudgePayload } from "../shared/contract.ts";
 import type { BreakEndedBy, BreatherDb, NudgeOutcome } from "./db.ts";
 
@@ -30,7 +30,6 @@ export type CoachSettings = {
   minQuietMinutes: number;
   cooldownMinutes: number;
   dailyCap: number;
-  breakMinutes: number;
   activityStyle: ActivityStyle;
   posture: PostureSetting;
 };
@@ -149,16 +148,15 @@ export function createCoach(deps: CoachDeps) {
     const recentAreas = recentIds
       .map((id) => activityById(id)?.area)
       .filter((area): area is Area => area !== undefined);
-    const routine = buildRoutine({
-      budgetSec: Math.max(1, settings.breakMinutes) * 60,
+    const activity = pickActivity({
       style: input.style,
       posture: settings.posture,
       recentIds,
       recentAreas,
       lean: input.lean,
     });
-    const activityIds = routine.map((a) => a.id);
-    const plannedSec = routine.reduce((sum, a) => sum + estimateSeconds(a), 0);
+    const activityIds = [activity.id];
+    const plannedSec = estimateSeconds(activity);
     const breakId = deps.db.startBreak({
       startedAt: input.at,
       source: input.source,
@@ -212,7 +210,6 @@ export function createCoach(deps: CoachDeps) {
         checks: status.loop.recent.skim + status.loop.recent.peek,
         runningCount: status.quiet.runningIds.length,
         untilMs: Math.round(status.quiet.untilMs),
-        breakMinutes: deps.settings().breakMinutes,
         expiresAt: pending.expiresAt,
       };
       deps.publish("nudge", payload);

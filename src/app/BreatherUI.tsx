@@ -13,7 +13,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { activityById, type Activity } from "../core/activities.ts";
 import { arrivalState, needsUser } from "../core/classify.ts";
-import type { PostureSetting } from "../core/routine.ts";
+import type { ActivityStyle, PostureSetting } from "../core/routine.ts";
 import type { rpcContract } from "../shared/contract.ts";
 import {
   type BreakPlan,
@@ -25,7 +25,7 @@ import {
 import { BreakPlayer, type BreakItemResult, type Callback } from "./BreakPlayer.tsx";
 import { type BreakStyleRequest, onBreakRequest, WINDOW_ID } from "./identity.ts";
 import { NudgeCard } from "./NudgeCard.tsx";
-import { FloatingPanel } from "./ui.tsx";
+import { CenteredPanel } from "./ui.tsx";
 
 type Mode =
   | { kind: "idle" }
@@ -42,6 +42,8 @@ export function BreatherUI() {
   const { values } = useSettings();
   const posture: PostureSetting = values?.posture === "seated" ? "seated" : "any";
   const defaultAuto = values?.countingMode !== "manual";
+  const style: ActivityStyle =
+    values?.activityStyle === "calm" || values?.activityStyle === "move" ? values.activityStyle : "mixed";
   const [mode, setMode] = useState<Mode>({ kind: "idle" });
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -163,10 +165,11 @@ export function BreatherUI() {
   }
   if (mode.kind === "break") {
     return (
-      <FloatingPanel label="Breather break">
+      <CenteredPanel label="Breather break">
         <BreakPlayer
           key={mode.plan.breakId}
           routine={mode.routine}
+          style={style}
           posture={posture}
           defaultAuto={defaultAuto}
           callback={callback}
@@ -177,7 +180,7 @@ export function BreatherUI() {
             if (target !== null) navigate.toThread(target.threadId);
           }}
         />
-      </FloatingPanel>
+      </CenteredPanel>
     );
   }
   return null;

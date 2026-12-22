@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ACTIVITIES, activityById, estimateSeconds, planSteps, stepSeconds } from "../src/core/activities.ts";
-import { buildRoutine, type RoutineInput } from "../src/core/routine.ts";
+import { eligible, isCalm, pickActivity, type PickInput } from "../src/core/routine.ts";
 
 /** Deterministic pseudo-random sequence (mulberry32). */
 function seeded(seed: number): () => number {
@@ -15,8 +15,7 @@ function seeded(seed: number): () => number {
   };
 }
 
-const base: RoutineInput = {
-  budgetSec: 180,
+const base: PickInput = {
   style: "mixed",
   posture: "any",
   recentIds: [],
@@ -56,46 +55,49 @@ describe("planSteps", () => {
   });
 });
 
-describe("buildRoutine", () => {
-  it("fits the budget, ends calm in mixed style, and never repeats", () => {
-    for (let seed = 1; seed <= 50; seed++) {
-      const routine = buildRoutine({ ...base, random: seeded(seed) });
-      const total = routine.reduce((sum, a) => sum + estimateSeconds(a), 0);
-      assert.ok(routine.length >= 1 && routine.length <= 4, `seed ${seed}: ${routine.length} items`);
-      assert.ok(total <= 180 * 1.15 + 1, `seed ${seed}: ${total}s`);
-      assert.equal(new Set(routine.map((a) => a.id)).size, routine.length);
-      const last = routine.at(-1)!;
-      if (routine.length > 1) assert.ok(["breathing", "eyes", "hydrate", "walk"].includes(last.kind), `seed ${seed}`);
+describe("pickActivity", () => {
+  const counts = (input: Omit<PickInput, "random">, n = 400) => {
+    const random = seeded(7);
+    const seen = new Map<string, number>();
+    for (let i = 0; i < n; i++) {
+      const a = pickActivity({ ...input, random });
+      seen.set(a.id, (seen.get(a.id) ?? 0) + 1);
     }
+    return seen;
+  };
+
+  it("picks one activity and spreads picks across the catalog", () => {
+    const seen = counts(base);
+    assert.ok(seen.size >= 15, `only ${seen.size} different activities in 400 picks`);
   });
   it("respects calm and move styles", () => {
-    for (let seed = 1; seed <= 20; seed++) {
-      for (const a of buildRoutine({ ...base, style: "calm", random: seeded(seed) })) {
-        assert.ok(["breathing", "eyes", "hydrate", "walk"].includes(a.kind));
-      }
-      for (const a of buildRoutine({ ...base, style: "move", random: seeded(seed) })) {
-        assert.ok(["exercise", "stretch"].includes(a.kind));
-      }
+    for (const id of counts({ ...base, style: "calm" }).keys()) {
+      assert.ok(isCalm(activityById(id)!), id);
+    }
+    for (const id of counts({ ...base, style: "move" }).keys()) {
+      assert.ok(!isCalm(activityById(id)!), id);
     }
   });
   it("never picks standing items when seated only", () => {
-    for (let seed = 1; seed <= 30; seed++) {
-      const routine = buildRoutine({ ...base, posture: "seated", budgetSec: 300, random: seeded(seed) });
-      assert.ok(routine.every((a) => a.posture !== "standing"));
+    for (const id of counts({ ...base, posture: "seated" }).keys()) {
+      assert.notEqual(activityById(id)!.posture, "standing", id);
     }
   });
-  it("avoids the last breaks' activities and hidden ones", () => {
+  it("rarely repeats the last breaks' activities and never picks hidden or excluded ones", () => {
     const recentIds = ["chin-tucks", "shoulder-rolls", "desk-pushups"];
-    const hidden = ["chair-squats"];
-    let repeats = 0;
-    for (let seed = 1; seed <= 60; seed++) {
-      const routine = buildRoutine({ ...base, style: "move", recentIds, hidden, random: seeded(seed) });
-      assert.ok(!routine.some((a) => a.id === "chair-squats"));
-      repeats += routine.filter((a) => recentIds.includes(a.id)).length;
-    }
-    assert.ok(repeats <= 6, `recent items picked ${repeats} times in 60 routines`);
+    const seen = counts({ ...base, style: "move", recentIds, hidden: ["chair-squats"], exclude: ["march"] });
+    assert.equal(seen.get("chair-squats"), undefined);
+    assert.equal(seen.get("march"), undefined);
+    const repeats = recentIds.reduce((sum, id) => sum + (seen.get(id) ?? 0), 0);
+    assert.ok(repeats <= 12, `recent items picked ${repeats} times in 400`);
   });
-  it("always returns something, even for a tiny budget", () => {
-    assert.equal(buildRoutine({ ...base, budgetSec: 10, style: "calm", random: seeded(1) }).length, 1);
+  it("leans toward exercise or calm when asked", () => {
+    const exercise = (seen: Map<string, number>) =>
+      [...seen].filter(([id]) => activityById(id)!.kind === "exercise").reduce((s, [, n]) => s + n, 0);
+    assert.ok(exercise(counts({ ...base, lean: "move" })) > exercise(counts(base)));
+  });
+  it("still returns something when everything is excluded", () => {
+    const all = eligible({ ...base, style: "calm" }).map((a) => a.id);
+    assert.ok(isCalm(pickActivity({ ...base, style: "calm", exclude: all, random: seeded(1) })));
   });
 });

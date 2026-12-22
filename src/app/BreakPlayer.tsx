@@ -1,18 +1,20 @@
-// Plays a break routine: activity by activity, step by step, with a rep
-// counter (auto-pace or manual), holds, sides, sets, rests and box
-// breathing. Calls onFinish once with what actually ran.
+// Plays a break: one activity, step by step, with a picture of the movement
+// and a rep counter (auto-pace or manual), holds, sides, sets, rests and box
+// breathing. "Another one" adds a fresh activity at the end. Calls onFinish
+// once with what actually ran.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type Activity,
   planSteps,
   type Step,
   stepSeconds,
-  estimateSeconds,
 } from "../core/activities.ts";
-import { buildRoutine, type PostureSetting } from "../core/routine.ts";
+import { figureFor } from "../core/figures.ts";
+import { type ActivityStyle, isCalm, pickActivity, type PostureSetting } from "../core/routine.ts";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
+import { Figure } from "./Figure.tsx";
 import { clockText, Ring, useNow, usePrefersReducedMotion } from "./ui.tsx";
 
 export type BreakItemResult = {
@@ -88,6 +90,7 @@ function isStepComplete(step: Step, elapsedMs: number, auto: boolean, manualReps
 
 export function BreakPlayer({
   routine: initialRoutine,
+  style,
   posture,
   defaultAuto,
   callback,
@@ -95,6 +98,7 @@ export function BreakPlayer({
   onOpenCallback,
 }: {
   routine: Activity[];
+  style: ActivityStyle;
   posture: PostureSetting;
   defaultAuto: boolean;
   callback: Callback | null;
@@ -173,40 +177,75 @@ export function BreakPlayer({
         repsDone: hasReps(s.routine[s.index]!) ? s.repsAccum : null,
       }),
     );
+  const fresh = { stepIndex: 0, pausedAt: null, pausedTotal: 0, manualReps: 0, repsAccum: 0 };
+  /** Swap the current activity for another of the same family (calm or moving). */
   const swap = () =>
     setState((s) => {
       const current = s.routine[s.index]!;
-      const calm = ["breathing", "eyes", "hydrate", "walk"].includes(current.kind);
-      const [replacement] = buildRoutine({
-        budgetSec: estimateSeconds(current),
-        style: calm ? "calm" : "move",
+      const ids = s.routine.map((a) => a.id);
+      const replacement = pickActivity({
+        style: isCalm(current) ? "calm" : "move",
         posture,
-        recentIds: s.routine.map((a) => a.id),
+        recentIds: ids,
         recentAreas: [current.area],
+        exclude: ids,
       });
-      if (replacement === undefined || replacement.id === current.id) return s;
+      if (replacement.id === current.id) return s;
       const routine = [...s.routine];
       routine[s.index] = replacement;
-      return { ...s, routine, stepIndex: 0, stepStartedAt: Date.now(), pausedAt: null, pausedTotal: 0, manualReps: 0, repsAccum: 0 };
+      return { ...s, ...fresh, routine, stepStartedAt: Date.now() };
+    });
+  /** After the summary: one more activity, different from what ran. */
+  const another = () =>
+    setState((s) => {
+      const ids = s.routine.map((a) => a.id);
+      const next = pickActivity({
+        style,
+        posture,
+        recentIds: [...ids].reverse(),
+        recentAreas: s.routine.map((a) => a.area).reverse(),
+        exclude: ids,
+      });
+      return { ...s, ...fresh, routine: [...s.routine, next], index: s.routine.length, stepStartedAt: Date.now(), done: false };
     });
   const repDone = () => setState((s) => ({ ...s, manualReps: s.manualReps + 1 }));
 
   const paused = state.pausedAt !== null;
+  const end = () => onFinish(state.done ? "completed" : "user", results());
+  const endRef = useRef(end);
+  endRef.current = end;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      endRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const spec = figureFor(activity.id);
+  const stepView = (
+    <StepView
+      step={step}
+      elapsedMs={elapsedMs}
+      auto={auto}
+      manualReps={state.manualReps}
+      reducedMotion={reducedMotion}
+      paused={paused}
+    />
+  );
 
   return (
-    <div className="flex flex-col gap-3 p-4">
+    <div className="flex flex-col gap-4 p-5 sm:p-6">
       <header className="flex items-center gap-2">
         <Icon name="Wind" className="size-4 text-muted-foreground" />
         <span className="text-sm font-medium">Breather</span>
-        <span className="text-xs text-muted-foreground">
-          {state.done ? "Done" : `${state.index + 1} of ${state.routine.length}`}
-        </span>
         <Button
           variant="ghost"
           size="icon"
-          className="ml-auto size-7 text-muted-foreground"
-          aria-label="End break"
-          onClick={() => onFinish(state.done ? "completed" : "user", results())}
+          className="ml-auto size-8 text-muted-foreground"
+          aria-label="End break (Escape)"
+          onClick={end}
         >
           <Icon name="X" className="size-4" />
         </Button>
@@ -221,7 +260,7 @@ export function BreakPlayer({
             <Button size="sm" onClick={() => onOpenCallback(results())}>
               Open thread
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => onFinish(state.done ? "completed" : "user", results())}>
+            <Button size="sm" variant="ghost" onClick={end}>
               End break
             </Button>
           </div>
@@ -229,29 +268,46 @@ export function BreakPlayer({
       )}
 
       {state.done ? (
-        <Summary routine={state.routine} results={state.results} onDone={() => onFinish("completed", state.results)} />
+        <Summary
+          routine={state.routine}
+          results={state.results}
+          onDone={() => onFinish("completed", state.results)}
+          onAnother={state.routine.length < 12 ? another : null}
+        />
       ) : (
         <>
-          <div>
-            <h2 className="text-base font-semibold leading-tight">{activity.title}</h2>
-            <ul className="mt-1 space-y-0.5 text-sm text-muted-foreground">
-              {activity.instructions.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-            {activity.caution === undefined ? null : (
-              <p className="mt-1 text-xs text-muted-foreground">⚠ {activity.caution}</p>
-            )}
+          <div className="grid items-center gap-6 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+            <div className="flex items-center justify-center rounded-lg bg-secondary/40 p-2">
+              {spec === undefined ? (
+                <div className="py-4">{stepView}</div>
+              ) : (
+                <Figure
+                  key={`${activity.id}:${state.stepIndex}`}
+                  spec={spec}
+                  step={step}
+                  startedAt={state.stepStartedAt + state.pausedTotal}
+                  frozenAtMs={paused ? elapsedMs : null}
+                  reducedMotion={reducedMotion}
+                  label={`Illustration: ${activity.title}`}
+                  className="max-w-[360px]"
+                />
+              )}
+            </div>
+            <div className="flex flex-col gap-3">
+              <div>
+                <h2 className="text-xl font-semibold leading-tight">{activity.title}</h2>
+                <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
+                  {activity.instructions.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+                {activity.caution === undefined ? null : (
+                  <p className="mt-2 text-xs text-muted-foreground">⚠ {activity.caution}</p>
+                )}
+              </div>
+              {spec === undefined ? null : stepView}
+            </div>
           </div>
-
-          <StepView
-            step={step}
-            elapsedMs={elapsedMs}
-            auto={auto}
-            manualReps={state.manualReps}
-            reducedMotion={reducedMotion}
-            paused={paused}
-          />
 
           <div className="flex flex-wrap items-center gap-2">
             {step.type === "reps" && !auto ? (
@@ -322,7 +378,7 @@ function StepView({
       const progress = auto ? within / periodMs : manualReps / step.reps;
       body = (
         <Ring progress={progress}>
-          <span className="text-4xl font-semibold tabular-nums">
+          <span className="text-5xl font-semibold tabular-nums">
             {count}
             <span className="text-lg text-muted-foreground">/{step.reps}</span>
           </span>
@@ -340,7 +396,7 @@ function StepView({
       const label = step.type === "hold" ? "Hold" : step.type === "rest" ? step.label : "";
       body = (
         <Ring progress={elapsedMs / totalMs}>
-          <span className="text-4xl font-semibold tabular-nums">{clockText(step.sec - elapsedMs / 1000)}</span>
+          <span className="text-5xl font-semibold tabular-nums">{clockText(step.sec - elapsedMs / 1000)}</span>
           {label === "" ? null : (
             <span aria-live="polite" className="mt-1 text-sm text-muted-foreground">
               {label}
@@ -410,7 +466,7 @@ function Breath({
 
   return (
     <div className="flex flex-col items-center gap-2">
-      <div className="relative flex size-[132px] items-center justify-center">
+      <div className="relative flex size-[200px] items-center justify-center">
         <div
           ref={circle}
           aria-hidden="true"
@@ -435,10 +491,12 @@ function Summary({
   routine,
   results,
   onDone,
+  onAnother,
 }: {
   routine: Activity[];
   results: BreakItemResult[];
   onDone: () => void;
+  onAnother: (() => void) | null;
 }) {
   const titles = new Map(routine.map((a) => [a.id, a.title]));
   return (
@@ -458,9 +516,17 @@ function Summary({
           </li>
         ))}
       </ul>
-      <Button autoFocus onClick={onDone}>
-        Back to work
-      </Button>
+      <div className="flex gap-2">
+        <Button autoFocus onClick={onDone}>
+          Back to work
+        </Button>
+        {onAnother === null ? null : (
+          <Button variant="outline" onClick={onAnother}>
+            <Icon name="Shuffle" className="size-4" />
+            Another one
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

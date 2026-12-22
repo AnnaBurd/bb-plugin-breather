@@ -62,7 +62,6 @@ export const nudgePayloadSchema = z.object({
   runningCount: z.number().int().nonnegative(),
   /** Predicted time until the next thread needs the user. */
   untilMs: z.number().nonnegative(),
-  breakMinutes: z.number().positive(),
   expiresAt: ts,
 });
 export type NudgePayload = z.infer<typeof nudgePayloadSchema>;

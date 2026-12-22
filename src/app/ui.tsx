@@ -31,7 +31,7 @@ export function usePrefersReducedMotion(): boolean {
 /** A progress ring with content in the middle. `progress` is 0..1. */
 export function Ring({
   progress,
-  size = 132,
+  size = 156,
   children,
 }: {
   progress: number;
@@ -94,6 +94,22 @@ export function FloatingPanel({
     >
       {children}
     </section>
+  );
+}
+
+/** A large panel centered on the window over a soft dim. Clicks on the dim do nothing. */
+export function CenteredPanel({ children, label }: { children: ReactNode; label: string }) {
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-background/60 p-4 backdrop-blur-sm">
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        className="max-h-full w-[min(760px,100%)] overflow-y-auto rounded-xl border border-border bg-card text-card-foreground shadow-2xl"
+      >
+        {children}
+      </section>
+    </div>
   );
 }
 

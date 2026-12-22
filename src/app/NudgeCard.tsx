@@ -39,7 +39,7 @@ export function NudgeCard({
             looked in on threads {nudge.checks} times in the last 10 minutes.
           </p>
           <p className="text-sm text-muted-foreground">
-            A {nudge.breakMinutes}-minute break fits. Breather will call you back if a thread needs you.
+            One short activity, about a minute. Breather will call you back if a thread needs you.
           </p>
           <div className="mt-1 flex flex-wrap gap-2">
             <Button size="sm" autoFocus onClick={onAccept}>

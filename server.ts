@@ -68,17 +68,12 @@ export default async function plugin(bb: BbPluginApi) {
       label: "Most suggestions per day",
       default: 6,
     },
-    breakMinutes: {
-      type: "number",
-      label: "Break length (minutes)",
-      default: 3,
-    },
     activityStyle: {
       type: "select",
       label: "Break style",
       options: ["mixed", "move", "calm"],
       experimental_optionLabels: {
-        mixed: "Mixed: exercises, then something calm",
+        mixed: "Mixed: any activity",
         move: "Move: desk exercises and stretches",
         calm: "Calm: breathing, eye rest, water, a walk",
       },
@@ -115,7 +110,6 @@ export default async function plugin(bb: BbPluginApi) {
     minQuietMinutes: current.minQuietMinutes,
     cooldownMinutes: current.cooldownMinutes,
     dailyCap: current.dailyCap,
-    breakMinutes: current.breakMinutes,
     activityStyle: current.activityStyle as ActivityStyle,
     posture: current.posture as PostureSetting,
   });

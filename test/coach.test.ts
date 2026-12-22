@@ -27,7 +27,6 @@ const settings: CoachSettings = {
   minQuietMinutes: 3,
   cooldownMinutes: 25,
   dailyCap: 6,
-  breakMinutes: 3,
   activityStyle: "mixed",
   posture: "any",
 };
@@ -102,7 +101,7 @@ describe("coach", () => {
     assert.ok(plan !== null);
     assert.equal(plan!.source, "nudge");
     assert.deepEqual(plan!.watchedIds, ["a", "b"]);
-    assert.ok(plan!.activityIds.length >= 1);
+    assert.equal(plan!.activityIds.length, 1);
     assert.equal(coach.activeBreak?.breakId, plan!.breakId);
     const { decision } = coach.decide(status);
     assert.deepEqual(decision, { nudge: false, blockedBy: "break-active" });
