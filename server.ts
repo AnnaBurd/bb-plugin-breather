@@ -1,211 +1,188 @@
 // bb-plugin-breather — backend entry.
 //
-// Phase 0 (spike): a probe that records what the plugin can observe, so we
-// can verify the assumptions in PLAN.md §11 before building the real thing:
-//   - server lifecycle events (thread.active / idle / failed / settled / read,
-//     interaction.pending) and the turn durations they imply;
-//   - what each frontend window reports from its app overlay (route thread,
-//     focused split pane, visibility, input presence, live thread statuses).
-//
-// Inspect with `bb breather probe [--limit N] [--json] [--clear]`.
-// Everything is in memory and also written to the plugin log
-// (`bb plugin logs breather`), so it survives nothing and stores no content.
+// Phase 1: observe only. Each bb window's overlay reports which thread is in
+// focus, whether the window is in front, and the live thread list. The server
+// turns that into *visits* (stored in SQLite and classified as skim, peek,
+// productive, attention or dwell) and records turn durations from thread
+// lifecycle events. No nudges yet; `bb breather status|stats|visits` show
+// what it sees. Stores ids, statuses, titles and timestamps, never content.
+import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { buildStats, buildStatus, type ReportWindow } from "./src/core/report.ts";
+import { isPresent, VisitTracker } from "./src/core/visits.ts";
+import { rpcContract } from "./src/shared/contract.ts";
 import {
-  defineRpcContract,
-  PLUGIN_CLI_OUTPUT_MAX_BYTES,
-  type BbPluginApi,
-} from "@get-bb/plugin-sdk";
-import { z } from "zod";
+  CLI_COMMANDS,
+  CLI_USAGE,
+  fail,
+  formatStats,
+  formatStatus,
+  formatVisits,
+  ok,
+} from "./src/server/cli.ts";
+import { openDatabase } from "./src/server/db.ts";
 
-const scalar = z.union([z.string().max(200), z.number(), z.boolean(), z.null()]);
-const probeData = z.record(
-  z.string().max(40),
-  z.union([scalar, z.array(scalar).max(16)]),
-);
+export type { rpcContract } from "./src/shared/contract.ts";
 
-const clientEventSchema = z.object({
-  ts: z.number(),
-  kind: z.enum(["mount", "unmount", "focus", "visibility", "input", "threads"]),
-  data: probeData,
-});
-
-export const rpcContract = defineRpcContract({
-  probe_report: {
-    input: z.object({
-      windowId: z.string().min(1).max(40),
-      events: z.array(clientEventSchema).max(50),
-    }),
-    output: z.object({ accepted: z.number() }),
-  },
-});
-
-export type ProbeClientEvent = z.infer<typeof clientEventSchema>;
-type ProbeData = z.infer<typeof probeData>;
-
-type Observation = {
-  ts: number;
-  source: "server" | `window:${string}`;
-  kind: string;
-  data: ProbeData;
-};
-
-const RING_SIZE = 1000;
+const DAY_MS = 24 * 60 * 60_000;
+/** Client timestamps more than this far from the server clock get corrected. */
+const MAX_SKEW_MS = 2_000;
 
 export default async function plugin(bb: BbPluginApi) {
-  const ring: Observation[] = [];
-  /** threadId → epoch ms when the current turn entered `active`. */
-  const turnStartedAt = new Map<string, number>();
+  const settings = bb.settings.define({
+    retainDays: {
+      type: "number",
+      label: "Keep history for (days)",
+      description: "Visits and turn timings older than this are deleted once a day.",
+      default: 30,
+    },
+  });
+  let { retainDays } = await settings.get();
+  settings.onChange((next) => {
+    retainDays = next.retainDays;
+  });
 
-  function record(observation: Observation): void {
-    ring.push(observation);
-    if (ring.length > RING_SIZE) ring.splice(0, ring.length - RING_SIZE);
-    bb.log.info(`probe ${JSON.stringify(observation)}`);
+  const db = openDatabase(bb);
+  const dangling = db.closeDangling(Date.now());
+  if (dangling.visits + dangling.turns > 0) {
+    bb.log.info(
+      `closed ${dangling.visits} visits and ${dangling.turns} turns left open by the last run`,
+    );
   }
+  const tracker = new VisitTracker(db.visitStore);
 
-  type ThreadLike = {
-    id: string;
-    status: string;
-    parentThreadId: string | null;
-    originPluginId: string | null;
-    providerId: string;
-  };
-  function threadFacts(thread: ThreadLike): ProbeData {
-    return {
-      threadId: thread.id,
-      status: thread.status,
-      parent: thread.parentThreadId,
-      originPlugin: thread.originPluginId,
-      provider: thread.providerId,
-    };
-  }
-  const serverEvent = (kind: string, data: ProbeData) =>
-    record({ ts: Date.now(), source: "server", kind, data });
-
-  // Register handlers first; events while unloaded are not replayed.
+  // ---- server lifecycle events ------------------------------------------
+  // Registered before anything else; events while unloaded are not replayed.
   bb.events.on("thread.active", ({ thread }) => {
-    turnStartedAt.set(thread.id, Date.now());
-    serverEvent("thread.active", threadFacts(thread));
-  });
-  bb.events.on("thread.idle", ({ thread }) => {
-    serverEvent("thread.idle", threadFacts(thread));
-  });
-  bb.events.on("thread.failed", ({ thread }) => {
-    serverEvent("thread.failed", threadFacts(thread));
-  });
-  bb.events.on("interaction.pending", ({ thread }) => {
-    serverEvent("interaction.pending", threadFacts(thread));
-  });
-  bb.events.on("experimental_thread.read", ({ thread }) => {
-    serverEvent("thread.read", threadFacts(thread));
+    db.startTurn(thread.id, thread.providerId, Date.now());
+    // A turn starting while the user looks at the thread means they sent
+    // something (or answered): that visit was productive.
+    tracker.markActed(thread.id, Date.now());
   });
   bb.events.on("experimental_thread.settled", (event) => {
-    const startedAt = turnStartedAt.get(event.thread.id);
-    turnStartedAt.delete(event.thread.id);
-    serverEvent("thread.settled", {
-      ...threadFacts(event.thread),
-      outcome: event.outcome,
-      turnMs: startedAt === undefined ? null : Date.now() - startedAt,
-    });
+    db.endTurn(event.thread.id, Date.now(), event.outcome);
   });
 
+  // ---- window reports ---------------------------------------------------
   bb.rpc.register(rpcContract, {
-    probe_report: ({ windowId, events }) => {
+    track: ({ windowId, sentAt, events }) => {
+      const receivedAt = Date.now();
+      const known = tracker.knows(windowId);
+      // Correct client clock skew (remote clients); keep local precision.
+      const skew = receivedAt - sentAt;
+      const offset = Math.abs(skew) > MAX_SKEW_MS ? skew : 0;
+      tracker.touch(windowId, receivedAt);
       for (const event of events) {
-        record({
-          ts: event.ts,
-          source: `window:${windowId}`,
-          kind: event.kind,
-          data: event.data,
-        });
+        const ts = Math.min(event.ts + offset, receivedAt);
+        tracker.apply(windowId, { ...event, ts });
       }
-      return { accepted: events.length };
+      tracker.expireStale(receivedAt);
+      const sentSnapshot = events.some((e) => e.type === "snapshot");
+      return { needsSnapshot: !known && !sentSnapshot };
     },
   });
 
-  // ---- CLI -----------------------------------------------------------------
-  const usage = [
-    "Usage:",
-    "  bb breather probe [--limit <n>] [--json]   Show recent observations (default 40)",
-    "  bb breather probe --clear                  Forget all observations",
-  ].join("\n");
+  // ---- retention ----------------------------------------------------------
+  bb.background.schedule("prune", "17 4 * * *", () => {
+    const days = Math.max(1, Math.round(retainDays));
+    const removed = db.prune(Date.now() - days * DAY_MS);
+    bb.log.info(`pruned ${removed.visits} visits and ${removed.turns} turns older than ${days} days`);
+  });
 
-  function formatObservation(o: Observation): string {
-    const time = new Date(o.ts).toISOString().slice(11, 23);
-    const data = Object.entries(o.data)
-      .filter(([, value]) => value !== null)
-      .map(([key, value]) =>
-        `${key}=${Array.isArray(value) ? `[${value.join(",")}]` : String(value)}`,
-      )
-      .join(" ");
-    return `${time}  ${o.source.padEnd(15)} ${o.kind.padEnd(20)} ${data}`;
+  // ---- reports -------------------------------------------------------------
+  function status() {
+    const now = Date.now();
+    tracker.expireStale(now);
+    const windows: ReportWindow[] = [...tracker.windows.values()].map((w) => ({
+      windowId: w.windowId,
+      present: isPresent(w),
+      threadId: w.threadId,
+      lastInputAt: w.lastInputAt,
+      lastSeenAt: w.lastSeenAt,
+    }));
+    return buildStatus({
+      now,
+      windows,
+      visits: db.visitsSince(now - 60 * 60_000).map((v) => ({ ...v })),
+      threads: tracker.threads?.list ?? null,
+      openTurns: db.openTurns(),
+      samples: db.turnSamples(),
+    });
   }
 
-  /** Keep CLI output under bb's ceiling by dropping the oldest lines. */
-  function bounded(lines: string[]): string {
-    const budget = PLUGIN_CLI_OUTPUT_MAX_BYTES - 1024;
-    const kept: string[] = [];
-    let size = 0;
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const line = lines[i]!;
-      size += Buffer.byteLength(line) + 1;
-      if (size > budget) break;
-      kept.unshift(line);
-    }
-    return kept.join("\n");
+  function stats(range: "day" | "week") {
+    const to = Date.now();
+    const midnight = new Date(to);
+    midnight.setHours(0, 0, 0, 0);
+    const from = range === "day" ? midnight.getTime() : midnight.getTime() - 6 * DAY_MS;
+    return buildStats({
+      from,
+      to,
+      visits: db.visitsSince(from),
+      turns: db.turnsSince(from),
+      hourOf: (ts) => new Date(ts).getHours(),
+    });
   }
 
+  // ---- CLI ------------------------------------------------------------------
   bb.cli.register({
     name: "breather",
-    summary: "Breather: context-switch aware break suggestions (Phase 0 probe)",
-    commands: [
-      {
-        name: "probe",
-        summary: "Show what the probe observed (server events and app windows)",
-        usage: "bb breather probe [--limit <n>] [--json] [--clear]",
-      },
-    ],
-    async run(argv) {
-      const [command, ...rest] = argv;
-      if (command === undefined || command === "help" || command === "--help") {
-        return { exitCode: 0, stdout: usage };
-      }
-      if (command !== "probe") return { exitCode: 1, stderr: usage };
-
-      if (rest.includes("--clear")) {
-        const cleared = ring.length;
-        ring.length = 0;
-        return { exitCode: 0, stdout: `Cleared ${cleared} observations.` };
-      }
-      let limit = 40;
-      const limitIndex = rest.indexOf("--limit");
-      if (limitIndex !== -1) {
-        const parsed = Number(rest[limitIndex + 1]);
-        if (!Number.isInteger(parsed) || parsed < 1 || parsed > RING_SIZE) {
-          return { exitCode: 1, stderr: `--limit takes 1..${RING_SIZE}.\n${usage}` };
+    summary: "Breather: notice thread-checking loops and suggest a break (Phase 1: observe only)",
+    commands: CLI_COMMANDS,
+    run(argv) {
+      const json = argv.includes("--json");
+      const [command, ...rest] = argv.filter((arg) => arg !== "--json");
+      switch (command) {
+        case undefined:
+        case "help":
+        case "--help":
+          return ok(CLI_USAGE);
+        case "status": {
+          if (rest.length > 0) return fail(`Unexpected argument: ${rest[0]}`);
+          const result = status();
+          return ok(json ? JSON.stringify(result) : formatStatus(result));
         }
-        limit = parsed;
+        case "stats": {
+          const unknown = rest.find((arg) => arg !== "--day" && arg !== "--week");
+          if (unknown !== undefined) return fail(`Unexpected argument: ${unknown}`);
+          const range = rest.includes("--week") ? "week" : "day";
+          const result = stats(range);
+          return ok(
+            json
+              ? JSON.stringify(result)
+              : formatStats(result, range === "day" ? "today" : "last 7 days"),
+          );
+        }
+        case "visits": {
+          let limit = 30;
+          if (rest.length > 0) {
+            const parsed = Number(rest[1]);
+            if (rest[0] !== "--limit" || rest.length !== 2 || !Number.isInteger(parsed) || parsed < 1 || parsed > 500) {
+              return fail("visits takes --limit <1..500>.");
+            }
+            limit = parsed;
+          }
+          const rows = db.recentVisits(limit).reverse();
+          return ok(json ? JSON.stringify(rows) : formatVisits(rows));
+        }
+        case "forget": {
+          if (!rest.includes("--yes")) {
+            return fail("This deletes all recorded visits and turns. Re-run with --yes.");
+          }
+          tracker.closeAll(Date.now());
+          db.forget();
+          return ok("Deleted all recorded visits and turns.");
+        }
+        default:
+          return fail(`Unknown command: ${command}`);
       }
-      const recent = ring.slice(-limit);
-      if (rest.includes("--json")) {
-        return {
-          exitCode: 0,
-          stdout: bounded(recent.map((o) => JSON.stringify(o))),
-        };
-      }
-      return {
-        exitCode: 0,
-        stdout:
-          recent.length === 0
-            ? "No observations yet. Switch threads in bb, or start a turn."
-            : bounded(recent.map(formatObservation)),
-      };
     },
   });
 
   bb.onDispose(() => {
-    turnStartedAt.clear();
-    ring.length = 0;
+    // Close open visits with what we know; the next load would otherwise
+    // mark them unknown.
+    tracker.closeAll(Date.now());
   });
 
-  bb.log.info("loaded (phase 0 probe)");
+  bb.log.info("loaded (phase 1: observe only)");
 }
