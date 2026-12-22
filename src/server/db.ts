@@ -31,7 +31,59 @@ const MIGRATIONS = [
      outcome TEXT
    )`,
   `CREATE INDEX turns_started_at ON turns (started_at)`,
+  // Phase 2: nudges and breaks.
+  `CREATE TABLE nudges (
+     id INTEGER PRIMARY KEY,
+     shown_at INTEGER NOT NULL,
+     window_id TEXT NOT NULL,
+     loop_score REAL NOT NULL,
+     quiet_ms INTEGER NOT NULL,
+     outcome TEXT,
+     responded_at INTEGER
+   )`,
+  `CREATE TABLE breaks (
+     id INTEGER PRIMARY KEY,
+     started_at INTEGER NOT NULL,
+     ended_at INTEGER,
+     source TEXT NOT NULL,
+     nudge_id INTEGER,
+     style TEXT NOT NULL,
+     planned_sec INTEGER NOT NULL,
+     ended_by TEXT
+   )`,
+  `CREATE TABLE break_items (
+     break_id INTEGER NOT NULL,
+     position INTEGER NOT NULL,
+     activity_id TEXT NOT NULL,
+     completed INTEGER NOT NULL DEFAULT 0,
+     skipped INTEGER NOT NULL DEFAULT 0,
+     reps_done INTEGER,
+     PRIMARY KEY (break_id, position)
+   )`,
 ];
+
+export type NudgeOutcome = "accepted" | "dismissed" | "snoozed" | "ignored";
+export type BreakEndedBy = "completed" | "user" | "callback" | "interrupted";
+
+export type NudgeRow = {
+  id: number;
+  shownAt: number;
+  windowId: string;
+  loopScore: number;
+  quietMs: number;
+  outcome: NudgeOutcome | null;
+  respondedAt: number | null;
+};
+
+export type BreakRow = {
+  id: number;
+  startedAt: number;
+  endedAt: number | null;
+  source: "nudge" | "manual";
+  style: string;
+  plannedSec: number;
+  endedBy: BreakEndedBy | null;
+};
 
 export type VisitRow = {
   id: number;
@@ -67,6 +119,26 @@ type RawVisit = {
   acted: number;
   class: string | null;
 };
+
+type RawNudge = {
+  id: number;
+  shown_at: number;
+  window_id: string;
+  loop_score: number;
+  quiet_ms: number;
+  outcome: string | null;
+  responded_at: number | null;
+};
+
+const toNudge = (r: RawNudge): NudgeRow => ({
+  id: r.id,
+  shownAt: r.shown_at,
+  windowId: r.window_id,
+  loopScore: r.loop_score,
+  quietMs: r.quiet_ms,
+  outcome: r.outcome as NudgeOutcome | null,
+  respondedAt: r.responded_at,
+});
 
 export function openDatabase(bb: BbPluginApi) {
   const db: Database.Database = bb.storage.database();
@@ -231,12 +303,144 @@ export function openDatabase(bb: BbPluginApi) {
     },
 
     prune(before: number): { visits: number; turns: number } {
+      db.prepare(`DELETE FROM nudges WHERE shown_at < ?`).run(before);
+      db.prepare(
+        `DELETE FROM break_items WHERE break_id IN (SELECT id FROM breaks WHERE started_at < ?)`,
+      ).run(before);
+      db.prepare(`DELETE FROM breaks WHERE started_at < ?`).run(before);
       const visits = db.prepare(`DELETE FROM visits WHERE started_at < ?`).run(before).changes;
       const turns = db.prepare(`DELETE FROM turns WHERE started_at < ?`).run(before).changes;
       return { visits, turns };
     },
     forget(): void {
-      db.exec(`DELETE FROM visits; DELETE FROM turns;`);
+      db.exec(
+        `DELETE FROM visits; DELETE FROM turns; DELETE FROM nudges; DELETE FROM breaks; DELETE FROM break_items;`,
+      );
+    },
+
+    // ---- nudges and breaks (Phase 2) ----------------------------------------
+    insertNudge(nudge: { shownAt: number; windowId: string; loopScore: number; quietMs: number }): number {
+      return Number(
+        db
+          .prepare(
+            `INSERT INTO nudges (shown_at, window_id, loop_score, quiet_ms)
+             VALUES (@shownAt, @windowId, @loopScore, @quietMs)`,
+          )
+          .run(nudge).lastInsertRowid,
+      );
+    },
+    /** Records the first answer only; later ones are ignored. */
+    respondNudge(id: number, outcome: NudgeOutcome, at: number): boolean {
+      return (
+        db
+          .prepare(`UPDATE nudges SET outcome = ?, responded_at = ? WHERE id = ? AND outcome IS NULL`)
+          .run(outcome, at, id).changes === 1
+      );
+    },
+    recentNudges(limit: number): NudgeRow[] {
+      return (db.prepare(`SELECT * FROM nudges ORDER BY shown_at DESC LIMIT ?`).all(limit) as RawNudge[]).map(toNudge);
+    },
+    nudgesSince(since: number): NudgeRow[] {
+      return (db.prepare(`SELECT * FROM nudges WHERE shown_at >= ? ORDER BY shown_at`).all(since) as RawNudge[]).map(toNudge);
+    },
+    /** Nudges never answered (window closed, server restarted) count as ignored. */
+    expireNudges(before: number, at: number): number {
+      return db
+        .prepare(`UPDATE nudges SET outcome = 'ignored', responded_at = ? WHERE outcome IS NULL AND shown_at < ?`)
+        .run(at, before).changes;
+    },
+
+    startBreak(input: {
+      startedAt: number;
+      source: "nudge" | "manual";
+      nudgeId: number | null;
+      style: string;
+      plannedSec: number;
+      activityIds: readonly string[];
+    }): number {
+      const insert = db.transaction(() => {
+        const id = Number(
+          db
+            .prepare(
+              `INSERT INTO breaks (started_at, source, nudge_id, style, planned_sec)
+               VALUES (@startedAt, @source, @nudgeId, @style, @plannedSec)`,
+            )
+            .run(input).lastInsertRowid,
+        );
+        const item = db.prepare(`INSERT INTO break_items (break_id, position, activity_id) VALUES (?, ?, ?)`);
+        input.activityIds.forEach((activityId, position) => item.run(id, position, activityId));
+        return id;
+      });
+      return insert();
+    },
+    finishBreak(
+      id: number,
+      at: number,
+      endedBy: BreakEndedBy,
+      items: readonly { activityId: string; completed: boolean; skipped: boolean; repsDone: number | null }[],
+    ): boolean {
+      const finish = db.transaction(() => {
+        const changed = db
+          .prepare(`UPDATE breaks SET ended_at = ?, ended_by = ? WHERE id = ? AND ended_at IS NULL`)
+          .run(at, endedBy, id).changes;
+        if (changed === 0) return false;
+        // The player may swap activities: replace the planned list with what ran.
+        db.prepare(`DELETE FROM break_items WHERE break_id = ?`).run(id);
+        const item = db.prepare(
+          `INSERT INTO break_items (break_id, position, activity_id, completed, skipped, reps_done)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        );
+        items.forEach((x, position) =>
+          item.run(id, position, x.activityId, x.completed ? 1 : 0, x.skipped ? 1 : 0, x.repsDone),
+        );
+        return true;
+      });
+      return finish();
+    },
+    /** Breaks left open by a restart can't be finished any more. */
+    interruptOpenBreaks(at: number): number {
+      return db
+        .prepare(`UPDATE breaks SET ended_at = ?, ended_by = 'interrupted' WHERE ended_at IS NULL`)
+        .run(at).changes;
+    },
+    breaksSince(since: number): BreakRow[] {
+      return (
+        db.prepare(`SELECT * FROM breaks WHERE started_at >= ? ORDER BY started_at`).all(since) as {
+          id: number;
+          started_at: number;
+          ended_at: number | null;
+          source: string;
+          style: string;
+          planned_sec: number;
+          ended_by: string | null;
+        }[]
+      ).map((r) => ({
+        id: r.id,
+        startedAt: r.started_at,
+        endedAt: r.ended_at,
+        source: r.source as "nudge" | "manual",
+        style: r.style,
+        plannedSec: r.planned_sec,
+        endedBy: r.ended_by as BreakEndedBy | null,
+      }));
+    },
+    lastBreakAt(): number | null {
+      const row = db.prepare(`SELECT MAX(COALESCE(ended_at, started_at)) AS at FROM breaks`).get() as {
+        at: number | null;
+      };
+      return row.at;
+    },
+    /** Activity ids from the last few breaks, most recent first. */
+    recentActivityIds(breaks: number): string[] {
+      return (
+        db
+          .prepare(
+            `SELECT i.activity_id FROM break_items i
+             JOIN (SELECT id FROM breaks ORDER BY started_at DESC LIMIT ?) b ON b.id = i.break_id
+             ORDER BY i.break_id DESC, i.position DESC`,
+          )
+          .all(breaks) as { activity_id: string }[]
+      ).map((r) => r.activity_id);
     },
   };
 }

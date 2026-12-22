@@ -1,21 +1,27 @@
 // `bb breather …` — status, stats, visits, forget. Output is bounded.
 import { PLUGIN_CLI_OUTPUT_MAX_BYTES, type PluginCliResult } from "@get-bb/plugin-sdk";
+import type { NudgeDecision, NudgeHistory } from "../core/nudge.ts";
 import type { Stats, Status } from "../core/report.ts";
-import type { VisitRow } from "./db.ts";
+import type { BreakPlan } from "../shared/contract.ts";
+import type { BreakRow, NudgeRow, VisitRow } from "./db.ts";
 
 export const CLI_USAGE = [
   "Usage:",
   "  bb breather status [--json]                 Loop score, watched threads, quiet window",
   "  bb breather stats [--day | --week] [--json] Checking and focus summary (default: today)",
   "  bb breather visits [--limit <n>] [--json]   Most recent thread visits (default 30)",
-  "  bb breather forget --yes                    Delete all recorded visits and turns",
+  "  bb breather break [--calm | --move]         Start a break now in the bb window",
+  "  bb breather snooze <minutes> | off          Pause break suggestions",
+  "  bb breather forget --yes                    Delete all recorded history",
 ].join("\n");
 
 export const CLI_COMMANDS = [
   { name: "status", summary: "Show the loop score, watched threads and quiet window", usage: "bb breather status [--json]" },
   { name: "stats", summary: "Summarize checking and focus for today or the last 7 days", usage: "bb breather stats [--day | --week] [--json]" },
   { name: "visits", summary: "List the most recent thread visits", usage: "bb breather visits [--limit <n>] [--json]" },
-  { name: "forget", summary: "Delete all recorded visits and turns", usage: "bb breather forget --yes" },
+  { name: "break", summary: "Start a break now in the bb window", usage: "bb breather break [--calm | --move] [--json]" },
+  { name: "snooze", summary: "Pause break suggestions for a while, or resume them", usage: "bb breather snooze <minutes> | off" },
+  { name: "forget", summary: "Delete all recorded visits, turns, suggestions and breaks", usage: "bb breather forget --yes" },
 ];
 
 export function duration(ms: number | null): string {
@@ -142,4 +148,45 @@ export function formatVisits(visits: readonly VisitRow[]): string {
       ].join("  ").trimEnd(),
     )
     .join("\n");
+}
+
+const BLOCKER_TEXT: Record<Exclude<NudgeDecision, { nudge: true }>["blockedBy"], string> = {
+  disabled: "suggestions are turned off",
+  "break-active": "a break is running",
+  pending: "a suggestion is on screen",
+  snoozed: "snoozed",
+  "daily-cap": "today's limit is reached",
+  cooldown: "waiting out the cooldown",
+  "not-present": "you're not at the bb window",
+  "loop-low": "you're not looping",
+  "not-quiet": "no quiet window",
+  "quiet-too-short": "the quiet window is too short",
+};
+
+export function formatNudge(
+  decision: NudgeDecision,
+  history: NudgeHistory,
+  activeBreak: BreakPlan | null,
+): string {
+  const facts = `(${history.shownToday} today${history.consecutiveDismissals > 0 ? `, ${history.consecutiveDismissals} dismissed in a row` : ""})`;
+  if (activeBreak !== null) {
+    return `Break: running since ${clock(activeBreak.startedAt)} (${activeBreak.activityIds.join(", ")})`;
+  }
+  if (decision.nudge) return `Suggestion: would suggest a break now ${facts}`;
+  const until = decision.untilAt === undefined ? "" : ` until ${clock(decision.untilAt)}`;
+  return `Suggestion: no, ${BLOCKER_TEXT[decision.blockedBy]}${until} ${facts}`;
+}
+
+export function formatBreakStats(breaks: readonly BreakRow[], nudges: readonly NudgeRow[]): string {
+  const count = (outcome: string) => nudges.filter((n) => n.outcome === outcome).length;
+  const finished = breaks.filter((b) => b.endedAt !== null);
+  const minutes = finished.reduce((sum, b) => sum + (b.endedAt! - b.startedAt), 0);
+  const byEnd = (endedBy: string) => breaks.filter((b) => b.endedBy === endedBy).length;
+  return [
+    `Suggestions: ${nudges.length} shown, ${count("accepted")} accepted, ${count("dismissed")} not now, ` +
+      `${count("snoozed")} snoozed, ${count("ignored")} ignored`,
+    `Breaks: ${breaks.length} (${breaks.filter((b) => b.source === "manual").length} on your own), ` +
+      `${duration(minutes)} in total; ${byEnd("completed")} finished, ${byEnd("callback")} called back, ` +
+      `${byEnd("user")} ended early`,
+  ].join("\n");
 }
