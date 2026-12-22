@@ -5,7 +5,7 @@
 //   threads   — the live thread list, when its relevant facts change
 //   snapshot  — full state, when the server doesn't know this window
 // See PLAN.md §12 for why focus is derived this way.
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useRef } from "react";
 import {
   experimental_useSidebarThreads,
   useBbContext,
@@ -13,7 +13,9 @@ import {
   useSidebarSplitLayout,
   type PluginSidebarThread,
 } from "@get-bb/plugin-sdk/app";
-import type { rpcContract, TrackEvent, WireThreadSnapshot } from "../shared/contract.ts";
+import type { rpcContract } from "../shared/contract.ts";
+import type { TrackEvent, WireThreadSnapshot } from "../shared/schemas.ts";
+import { WINDOW_ID } from "./identity.ts";
 
 const FLUSH_MS = 2_000;
 const HEARTBEAT_MS = 60_000;
@@ -41,10 +43,7 @@ function isPresent(): boolean {
 
 export function Tracker() {
   const rpc = useRpc<typeof rpcContract>();
-  const windowId = useMemo(
-    () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-    [],
-  );
+  const windowId = WINDOW_ID;
 
   const context = useBbContext();
   const split = useSidebarSplitLayout();
