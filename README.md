@@ -5,40 +5,45 @@ suggests a short desk break (breathing, eye rest, stretches, desk exercises
 with rep counts) while they work. It ends the break as soon as a thread needs
 you.
 
-The design and the phased roadmap are in [PLAN.md](PLAN.md).
+## Status: Phase 1, observe only
 
-## Status: Phase 0, the probe
+Breather records how you move between threads, but it doesn't suggest breaks
+yet. It stores thread ids, titles, statuses and timestamps, never message
+content.
 
-This version only observes. It doesn't nudge, and it stores no message content.
-
-- `server.ts` records server lifecycle events (`thread.active`, `thread.idle`,
-  `thread.failed`, `experimental_thread.settled` with turn duration,
-  `experimental_thread.read`, `interaction.pending`).
-- `app.tsx` mounts an invisible `experimental_appOverlay` in every window and
-  reports the route thread, the focused split pane, visibility, throttled
-  input presence, and a summary of live thread statuses.
+- `app.tsx` → `src/app/Tracker.tsx`: an invisible `experimental_appOverlay`
+  in every bb window. It reports the focused thread (the focused split pane,
+  otherwise the route, settled for 250 ms), whether the window is in front,
+  throttled input, and the live thread list.
+- `server.ts`: turns those reports into **visits** stored in SQLite, each
+  classified as skim, peek, productive, attention, dwell or unknown. It also
+  records turn durations from `thread.active` → `experimental_thread.settled`.
+  After a reload it asks open windows for a snapshot.
+- `src/core/`: pure logic (classification, loop score, turn prediction, quiet
+  window, status and stats), unit-tested with `node --test`.
 
 ```sh
 bb plugin install .
-bb breather probe              # last 40 observations
-bb breather probe --limit 200
-bb breather probe --json
-bb breather probe --clear
+bb breather status            # loop score, watched threads, quiet window
+bb breather stats [--week]    # today or the last 7 days
+bb breather visits --limit 50
+bb breather forget --yes      # delete all history
 ```
 
-Observations live in memory (the last 1000) and in the plugin log
-(`bb plugin logs breather`).
+The setting `retainDays` (default 30) controls how long history is kept. Agents
+learn the commands from `skills/breather/SKILL.md`.
 
-### What the probe should answer
+## Development
 
-1. Does `useBbContext().threadId` follow the focused split pane or the primary
-   route? Compare `routeThread` with `focusedPaneThread` on `focus` rows while
-   you split and click between panes.
-2. Does every window (desktop, browser tab, phone) mount its own overlay?
-   Each one reports under its own `window:<id>` source.
-3. What do hidden or backgrounded windows report? Check the `visibility` rows.
-4. Do the frontend `threads` summaries agree with the server's lifecycle
-   events, and how long are real turns? Check `turnMs` on `thread.settled`.
+```sh
+npm install
+npm test            # unit tests (node --test, TypeScript stripped natively)
+npm run typecheck
+npm run build       # bb plugin build
+bb plugin dev       # rebuild and reload on save
+```
+
+The design, roadmap and probe findings are in [PLAN.md](PLAN.md).
 
 ## UI components
 
