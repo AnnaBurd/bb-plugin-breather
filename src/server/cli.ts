@@ -113,7 +113,7 @@ export function formatStats(stats: Stats, label: string): string {
     .join("  ");
   return [
     `Breather stats: ${label}`,
-    `Thread visits: ${stats.visits}  (navigate ${v.navigate}, pane ${v.pane}, return ${v.return}, resume ${v.resume})`,
+    `Thread visits: ${stats.visits}${stats.openVisits > 0 ? ` (${stats.openVisits} in progress)` : ""}  (navigate ${v.navigate}, pane ${v.pane}, return ${v.return}, resume ${v.resume})`,
     `  checks (nothing new for you): ${stats.checks}  = ${c.skim} skims + ${c.peek} peeks`,
     `  productive: ${c.productive}   attention: ${c.attention}   dwell: ${c.dwell}   unknown: ${c.unknown}`,
     `Time looking at threads: ${duration(stats.presentMs)}` +

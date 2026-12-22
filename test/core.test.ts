@@ -197,4 +197,20 @@ describe("buildStats", () => {
     assert.equal(stats.turns.agentMs, 250_000);
     assert.ok(stats.checksPerHour !== null);
   });
+  it("counts a visit still in progress as open, not unknown", () => {
+    const stats = buildStats({
+      from: 0,
+      to: 10 * MIN,
+      visits: [
+        { threadId: "a", via: "return", startedAt: 1_000, endedAt: 7_000, dwellMs: 6_000, cls: "attention" },
+        { threadId: "a", via: "return", startedAt: 8_000, endedAt: null, dwellMs: null, cls: null },
+      ],
+      turns: [],
+      hourOf: () => 0,
+    });
+    assert.equal(stats.visits, 2);
+    assert.equal(stats.openVisits, 1);
+    assert.equal(stats.byClass.unknown, 0);
+    assert.equal(stats.byClass.attention, 1);
+  });
 });

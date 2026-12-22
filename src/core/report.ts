@@ -141,6 +141,8 @@ export type Stats = {
   from: number;
   to: number;
   visits: number;
+  /** Visits still in progress (no class yet). */
+  openVisits: number;
   byClass: Record<VisitClass, number>;
   byVia: Record<VisitVia, number>;
   /** Skims + peeks: checking a thread that had nothing for you. */
@@ -170,7 +172,9 @@ export function buildStats(
   },
 ): Stats {
   const visits = input.visits.filter((v) => v.startedAt >= input.from && v.startedAt < input.to);
-  const classes = visits.map((v) => v.cls ?? "unknown");
+  // A visit still in progress has no class yet; count it separately.
+  const openVisits = visits.filter((v) => v.endedAt === null).length;
+  const classes = visits.flatMap((v) => (v.endedAt === null ? [] : [v.cls ?? "unknown"]));
   const byClass = countBy(CLASSES, classes);
   const byVia = countBy(VIAS, visits.map((v) => v.via));
   const checkVisits = visits.filter(
@@ -206,6 +210,7 @@ export function buildStats(
     from: input.from,
     to: input.to,
     visits: visits.length,
+    openVisits,
     byClass,
     byVia,
     checks,
