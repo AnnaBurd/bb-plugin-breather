@@ -8,7 +8,7 @@
 // what it sees. Stores ids, statuses, titles and timestamps, never content.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { buildStats, buildStatus, type ReportWindow } from "./src/core/report.ts";
-import { isPresent, VisitTracker } from "./src/core/visits.ts";
+import { DEFAULT_TRACKER_OPTIONS, isPresent, VisitTracker } from "./src/core/visits.ts";
 import { rpcContract } from "./src/shared/contract.ts";
 import {
   CLI_COMMANDS,
@@ -26,6 +26,8 @@ export type { rpcContract } from "./src/shared/contract.ts";
 const DAY_MS = 24 * 60 * 60_000;
 /** Client timestamps more than this far from the server clock get corrected. */
 const MAX_SKEW_MS = 2_000;
+/** An open turn older than this at load is assumed lost (crash, long outage). */
+const STALE_TURN_MS = 6 * 60 * 60_000;
 
 export default async function plugin(bb: BbPluginApi) {
   const settings = bb.settings.define({
@@ -42,10 +44,14 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   const db = openDatabase(bb);
-  const dangling = db.closeDangling(Date.now());
+  const dangling = db.closeDangling(Date.now(), {
+    recentMs: DEFAULT_TRACKER_OPTIONS.staleMs,
+    staleTurnMs: STALE_TURN_MS,
+  });
   if (dangling.visits + dangling.turns > 0) {
     bb.log.info(
-      `closed ${dangling.visits} visits and ${dangling.turns} turns left open by the last run`,
+      `closed ${dangling.visits} visits left open by the last run (${dangling.measured} measured), ` +
+        `wrote off ${dangling.turns} stale turns`,
     );
   }
   const tracker = new VisitTracker(db.visitStore);
@@ -179,8 +185,8 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   bb.onDispose(() => {
-    // Close open visits with what we know; the next load would otherwise
-    // mark them unknown.
+    // Usually a no-op: on reload the next instance has already closed these
+    // rows (closeDangling), and the store only updates rows still open.
     tracker.closeAll(Date.now());
   });
 
