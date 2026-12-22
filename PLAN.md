@@ -261,7 +261,7 @@ Every listener, timer, schedule and realtime subscription is disposed on reload.
 
 ## 11. Open questions and risks
 
-1. Does `useBbContext()` inside `experimental_appOverlay` follow the **focused pane** or the primary route? We may need `useSidebarSplitLayout().panes.find(p => p.isFocused)`. (Still open: the first probe run had no split.)
+1. Does `useBbContext()` inside `experimental_appOverlay` follow the **focused pane** or the primary route? **Answered in run 2 (§12): yes, but about 300 ms late.** Derive the focused thread from `useSidebarSplitLayout()` when there is a split, and from `useBbContext()` otherwise.
 2. Mobile and remote clients: track there too, or desktop and web only? A phone check-in is arguably the worst kind of loop.
 3. How accurate is the turn-duration predictor in practice? Turn lengths vary a lot. Start with the median, track the error, and maybe switch to p25 to stay conservative (never promise a quiet window that doesn't exist).
 4. Experimental API churn: three of the core hooks are `experimental_`. Pin the SDK version and add a smoke test.
@@ -293,4 +293,22 @@ About 5 minutes. 4 threads in 3 projects; one other thread ran the whole time. 5
 2. A peek includes idle, already-read threads, not just running ones (§4 updated).
 3. **The server must survive its own reload.** After the reinstall, the open window kept its overlay mounted with the same window id and never sent a new `mount` row. A plugin reload clears server memory, but the frontend doesn't remount. Phase 1: the server answers `probe_report` with `needsSnapshot: true` when it doesn't know the window, and the frontend then re-sends its focus and thread snapshot. Durable data goes to SQLite.
 
-**Still open**: Q1 (split panes), a second window or browser tab, and the phone app.
+**Still open after run 1**: Q1 (split panes), a second window or browser tab, and the phone app.
+
+### Run 2 (2026-12-22, one desktop window, two-pane split)
+
+Opened a second thread in a split, then clicked back and forth between the panes.
+
+**Q1 answered**: `useBbContext().threadId` **does follow the focused pane**, but it trails `useSidebarSplitLayout()` by about 300 ms (measured 289–491 ms, 9 samples). Every pane click therefore produced two `focus` rows: the split layout changed first, then the route caught up. Closing the split produced a brief route flip-flop (about 100 ms).
+
+**Pane hops**: 8 real hops in about 17 s, each 850–1150 ms after the first. That's the same rhythm as the sidebar loop in run 1.
+
+Unread finished threads show up as `unread=true indicator=unread-success` on arrival. A visit like that is a "something new for you" visit and must not count as a peek.
+
+**Design changes that follow**
+1. **One derived focused thread id**: `split ? split.panes.find(p => p.isFocused)?.threadId : context.threadId`, settled with a 250 ms debounce to absorb the route lag and the flip-flop when a split closes. Switches are counted on that id only. The 250 ms stays well under the shortest real dwell we've seen (about 650 ms).
+2. **Pane hops count, with a lower weight** (proposed 0.5× a sidebar switch). Both threads are already on screen, so a hop is cheaper than navigating, but rapid hopping is still checking.
+3. **New signal: "staring."** With a split, the user can watch agents stream without clicking at all. When the window is visible and focused, every visible pane is busy, and there has been no input for 2+ minutes, that's also a good moment for a breather. Phase 2 candidate, behind the same quiet-window rule.
+4. Arriving on an unread finished thread (or one with a pending interaction) is a **productive** visit, never a peek.
+
+**Still open**: a second window or browser tab, and the phone app. Both can wait. Each window already reports under its own id, and the server will aggregate.
