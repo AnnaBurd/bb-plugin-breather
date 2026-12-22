@@ -106,9 +106,22 @@ describe("predictTurn", () => {
     assert.equal(p.basis, "default");
     assert.equal(p.remainingMs, null);
   });
+  it("treats a turn past the usual length as a long one, not as finishing", () => {
+    // Usual turns are short, but this one has run 6 minutes.
+    const short = [sample("a", 30_000, 1), sample("a", 40_000, 2), sample("a", 50_000, 3)];
+    const p = predictTurn({ threadId: "a", providerId: "x", elapsedMs: 6 * MIN }, short);
+    assert.equal(p.expectedMs, 40_000);
+    assert.equal(p.remainingMs, 3 * MIN);
+  });
+  it("uses the past turns that ran longer when there are enough", () => {
+    const history = [1, 2, 4, 8, 10].map((m, i) => sample("a", m * MIN, i));
+    // 3 min in: turns of 4, 8 and 10 min ran longer; median 8 min → 5 min left.
+    const p = predictTurn({ threadId: "a", providerId: "x", elapsedMs: 3 * MIN }, history);
+    assert.equal(p.remainingMs, 5 * MIN);
+  });
   it("never predicts negative time left", () => {
     const p = predictTurn({ threadId: "a", providerId: "x", elapsedMs: 10 * MIN }, []);
-    assert.equal(p.remainingMs, 0);
+    assert.equal(p.remainingMs, 5 * MIN);
   });
   it("computes medians for even and odd lengths", () => {
     assert.equal(median([3, 1, 2]), 2);

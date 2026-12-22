@@ -11,9 +11,12 @@ export type TurnSample = {
 export type PredictionBasis = "thread" | "provider" | "global" | "default";
 
 export type Prediction = {
-  /** Expected total turn length. */
+  /** Expected total turn length (median of the pool, before the turn started). */
   expectedMs: number;
-  /** Expected time left; null when the turn's start is unknown. */
+  /**
+   * Expected time left given how long the turn has run; null when the
+   * turn's start is unknown. See `remainingGiven`.
+   */
   remainingMs: number | null;
   basis: PredictionBasis;
   samples: number;
@@ -62,17 +65,36 @@ export function predictTurn(
   ];
   let basis: PredictionBasis = "default";
   let expectedMs = options.defaultMs;
-  let samples = 0;
+  let durations: number[] = [];
   for (const [poolBasis, pool, minimum] of pools) {
     if (pool.length >= minimum) {
-      const durations = recentDurations(pool, options.window);
+      durations = recentDurations(pool, options.window);
       basis = poolBasis;
       expectedMs = median(durations);
-      samples = durations.length;
       break;
     }
   }
   const remainingMs =
-    thread.elapsedMs === null ? null : Math.max(0, expectedMs - thread.elapsedMs);
-  return { expectedMs, remainingMs, basis, samples };
+    thread.elapsedMs === null
+      ? null
+      : remainingGiven(thread.elapsedMs, expectedMs, durations, options.minThreadSamples);
+  return { expectedMs, remainingMs, basis, samples: durations.length };
+}
+
+/**
+ * Time left for a turn that has already run `elapsedMs`. A turn past the
+ * usual length is not "about to finish": it is a long one.
+ * - Enough past turns ran longer: the median of their time left.
+ * - Otherwise: the larger of the plain expectation and half the time it
+ *   has already run (a turn running for t has likely about t/2 to go).
+ */
+export function remainingGiven(
+  elapsedMs: number,
+  expectedMs: number,
+  durations: readonly number[],
+  minSamples: number,
+): number {
+  const longer = durations.filter((d) => d > elapsedMs);
+  if (longer.length >= minSamples) return median(longer) - elapsedMs;
+  return Math.max(expectedMs - elapsedMs, elapsedMs * 0.5);
 }
