@@ -46,12 +46,17 @@ Known limits:
 
 ## 4. Core concepts and definitions
 
-**Switch**: the focused thread id changes (route or focused pane) and the new view stays at least 750 ms, which filters out fast click-throughs. Moving to home, a plugin panel or settings counts as "away from a thread," not as a switch target.
+**Switch**: the focused thread id changes (route or focused pane). Moving to home, a plugin panel or settings counts as "away from a thread," not as a switch target. Phase 0 showed that real looping happens at about 1 s per view, so **fast click-throughs are not filtered out**. A view shorter than 1.5 s is a **skim**, which is the strongest loop signal there is (see §12).
 
-**Peek** (the unproductive switch): a switch to a thread that is
-- running (`status` busy, no pending interaction, not unread-and-done), and
+**Peek** (the unproductive switch): a switch to a thread that has nothing for you, which means either
+- running (`status` busy, no pending interaction), or
+- idle and already read, with no pending interaction and no failed queued work,
+
+and that is
 - left again within N seconds (default 30), and
 - not acted on (no turn started there while focused, no interaction answered).
+
+Phase 0 showed that most looping visits go to **idle, already-read** threads (14 of 19 in the test burst), not running ones. So "re-checking a finished thread" counts as a peek too.
 
 **Productive switch**: a switch followed by an action, for example `thread.active` firing for the focused thread (the user sent something) or a pending interaction being resolved.
 
@@ -256,9 +261,36 @@ Every listener, timer, schedule and realtime subscription is disposed on reload.
 
 ## 11. Open questions and risks
 
-1. Does `useBbContext()` inside `experimental_appOverlay` follow the **focused pane** or the primary route? We may need `useSidebarSplitLayout().panes.find(p => p.isFocused)`. (Spike.)
+1. Does `useBbContext()` inside `experimental_appOverlay` follow the **focused pane** or the primary route? We may need `useSidebarSplitLayout().panes.find(p => p.isFocused)`. (Still open: the first probe run had no split.)
 2. Mobile and remote clients: track there too, or desktop and web only? A phone check-in is arguably the worst kind of loop.
 3. How accurate is the turn-duration predictor in practice? Turn lengths vary a lot. Start with the median, track the error, and maybe switch to p25 to stay conservative (never promise a quiet window that doesn't exist).
 4. Experimental API churn: three of the core hooks are `experimental_`. Pin the SDK version and add a smoke test.
 5. Annoyance risk: a wellbeing tool that nags makes things worse. That's why Phase 1 only observes, and why the defaults are a daily cap and back-off.
 6. Should "peek" also count sidebar hovering or scrolling without opening a thread? Probably not for the MVP.
+
+## 12. Phase 0 findings
+
+### Run 1 (2026-12-22, one desktop window, no split)
+
+About 5 minutes. 4 threads in 3 projects; one other thread ran the whole time. 55 observations.
+
+**Confirmed**
+- **Switch detection works** from `experimental_appOverlay` with `useBbContext()`. Every thread change arrived as a `focus` row with the target's live status (`status`, `indicator`, `pendingInteraction`, `unread`). Home and plugin panels show up as `routeThread=null` or `pluginPanel=<id>`.
+- **A real loop is easy to see.** 18 switches in 26 s across the same 4 threads, about 1 s per view, with no input on any of them. 5 visits went to the running thread and 14 to idle, already-read threads.
+- **Productive switches are easy to see.** Typing in the focused thread (`keydown`) was followed about 8 s later by server `thread.read` and `thread.active` for that same thread.
+- **Turn timing works.** `thread.active` → `thread.settled` gave `turnMs=33547`.
+- **Frontend and server agree.** The frontend `threads` summary changed within about 50 ms of each server lifecycle event.
+- **Presence**:
+  - minimising gives `visibility=hidden`,
+  - another app in front gives `visible` with `hasFocus=false`.
+
+  So "user is present" means visible and focused, with input in the last 60 s.
+
+**Dwell times** (ms, 24 switches): 657 672 814 863 957 973 976 1016 1030 1098 1220 1258 1345 1377 1458 1528 2083 2172 3401 4686 8139 21668 22632 105390. 16 of 24 are under 1.5 s.
+
+**Design changes that follow**
+1. Don't debounce at 750 ms. That would have dropped 2 of the loop switches. Count sub-1.5 s views as skims and give them extra weight in the loop score.
+2. A peek includes idle, already-read threads, not just running ones (§4 updated).
+3. **The server must survive its own reload.** After the reinstall, the open window kept its overlay mounted with the same window id and never sent a new `mount` row. A plugin reload clears server memory, but the frontend doesn't remount. Phase 1: the server answers `probe_report` with `needsSnapshot: true` when it doesn't know the window, and the frontend then re-sends its focus and thread snapshot. Durable data goes to SQLite.
+
+**Still open**: Q1 (split panes), a second window or browser tab, and the phone app.
