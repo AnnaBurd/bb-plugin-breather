@@ -1,4 +1,5 @@
-// `bb breather …` — status, stats, visits, forget. Output is bounded.
+// Text for `bb breather …`: usage, and formatting for status, stats, visits
+// and breaks. Output is bounded to what bb accepts.
 import { PLUGIN_CLI_OUTPUT_MAX_BYTES, type PluginCliResult } from "@get-bb/plugin-sdk";
 import type { NudgeDecision, NudgeHistory } from "../core/nudge.ts";
 import type { Stats, Status } from "../core/report.ts";
