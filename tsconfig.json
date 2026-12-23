@@ -20,7 +20,10 @@
     "noEmit": true,
     "skipLibCheck": false,
     "allowImportingTsExtensions": true,
-    "erasableSyntaxOnly": true
+    "erasableSyntaxOnly": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
   },
   "include": [
     "server.ts",
@@ -28,7 +31,6 @@
     "src",
     "test",
     "components",
-    "lib",
-    "hooks"
+    "lib"
   ]
 }
