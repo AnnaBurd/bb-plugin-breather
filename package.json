@@ -6,11 +6,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/annaburd/bb-plugin-breather.git"
+    "url": "git+https://github.com/AnnaBurd/bb-plugin-breather.git"
   },
-  "homepage": "https://github.com/annaburd/bb-plugin-breather#readme",
+  "homepage": "https://github.com/AnnaBurd/bb-plugin-breather#readme",
   "bugs": {
-    "url": "https://github.com/annaburd/bb-plugin-breather/issues"
+    "url": "https://github.com/AnnaBurd/bb-plugin-breather/issues"
   },
   "type": "module",
   "keywords": [
@@ -48,6 +48,11 @@
     "category": "utilities",
     "secondaryCategories": [
       "thread-management"
+    ],
+    "screenshots": [
+      "./screenshots/suggestion.png",
+      "./screenshots/break.png",
+      "./screenshots/done.png"
     ]
   },
   "dependencies": {

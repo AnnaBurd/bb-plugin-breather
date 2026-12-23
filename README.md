@@ -30,7 +30,7 @@ command palette (Ctrl/Cmd+K).
 From the bb marketplace (Settings → Plugins), or:
 
 ```sh
-bb plugin install git:github.com/annaburd/bb-plugin-breather
+bb plugin install git:github.com/AnnaBurd/bb-plugin-breather
 ```
 
 Requires bb 0.52 or later.
