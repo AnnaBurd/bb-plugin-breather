@@ -100,8 +100,7 @@ describe("coach", () => {
     const plan = await coach.respond(published[0]!.payload.nudgeId, "accept");
     assert.ok(plan !== null);
     assert.equal(plan!.source, "nudge");
-    assert.deepEqual(plan!.watchedIds, ["a", "b"]);
-    assert.equal(plan!.activityIds.length, 1);
+    assert.deepEqual(plan!.activityIds, [published[0]!.payload.activityId], "plays the previewed activity");
     assert.equal(coach.activeBreak?.breakId, plan!.breakId);
     const { decision } = coach.decide(status);
     assert.deepEqual(decision, { nudge: false, blockedBy: "break-active" });
@@ -112,6 +111,29 @@ describe("coach", () => {
     );
     assert.equal(coach.activeBreak, null);
     assert.deepEqual(db.recentActivityIds(1), [plan!.activityIds[0]]);
+  });
+
+  it("plays a shuffled activity when the suggestion passes one", async () => {
+    coach.evaluate();
+    const plan = await coach.respond(published[0]!.payload.nudgeId, "accept", "calf-raises");
+    assert.deepEqual(plan!.activityIds, ["calf-raises"]);
+  });
+
+  it("doesn't suggest while you read a finished thread", () => {
+    const reading = loopingStatus(clock, {
+      watched: [
+        { id: "a", title: "A", state: "idle-read", prediction: null },
+        { id: "b", title: "B", state: "running", prediction: null },
+      ],
+    });
+    assert.deepEqual(coach.decide(reading).decision, { nudge: false, blockedBy: "reading" });
+  });
+
+  it("a withdrawn suggestion doesn't start the cooldown", async () => {
+    coach.evaluate();
+    await coach.respond(published[0]!.payload.nudgeId, "withdraw");
+    assert.equal(db.recentNudges(1)[0]!.outcome, "withdrawn");
+    assert.deepEqual(coach.decide(loopingStatus(clock)).decision, { nudge: true });
   });
 
   it("only records the first answer to a nudge", async () => {

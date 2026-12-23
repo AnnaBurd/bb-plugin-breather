@@ -117,7 +117,7 @@ export const ACTIVITIES: readonly Activity[] = [
     area: "full",
     mode: "timed",
     durationSec: 120,
-    instructions: ["Stand up and walk around: another room, a window, the stairs.", "Leave the screen behind. We'll call you back if a thread needs you."],
+    instructions: ["Stand up and walk around: another room, a window, the stairs.", "Leave the screen behind. The threads can wait."],
   },
   // ---- seated mobility and stretches --------------------------------------
   {
@@ -396,4 +396,11 @@ export function stepSeconds(step: Step): number {
 export function estimateSeconds(activity: Activity): number {
   const SETUP_SEC = 5;
   return SETUP_SEC + planSteps(activity).reduce((sum, step) => sum + stepSeconds(step), 0);
+}
+
+// ---- labels ------------------------------------------------------------------
+
+/** "45 s", "2 min". */
+export function durationText(seconds: number): string {
+  return seconds < 90 ? `${Math.max(5, Math.round(seconds / 5) * 5)} s` : `${Math.round(seconds / 60)} min`;
 }

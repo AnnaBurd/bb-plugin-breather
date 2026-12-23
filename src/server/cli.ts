@@ -158,6 +158,7 @@ const BLOCKER_TEXT: Record<Exclude<NudgeDecision, { nudge: true }>["blockedBy"],
   "daily-cap": "today's limit is reached",
   cooldown: "waiting out the cooldown",
   "not-present": "you're not at the bb window",
+  reading: "you're reading a finished thread",
   "loop-low": "you're not looping",
   "not-quiet": "no quiet window",
   "quiet-too-short": "the quiet window is too short",
@@ -184,9 +185,10 @@ export function formatBreakStats(breaks: readonly BreakRow[], nudges: readonly N
   const byEnd = (endedBy: string) => breaks.filter((b) => b.endedBy === endedBy).length;
   return [
     `Suggestions: ${nudges.length} shown, ${count("accepted")} accepted, ${count("dismissed")} not now, ` +
-      `${count("snoozed")} snoozed, ${count("ignored")} ignored`,
+      `${count("snoozed")} snoozed, ${count("ignored")} ignored` +
+      (count("withdrawn") > 0 ? `, ${count("withdrawn")} taken back` : ""),
     `Breaks: ${breaks.length} (${breaks.filter((b) => b.source === "manual").length} on your own), ` +
-      `${duration(minutes)} in total; ${byEnd("completed")} finished, ${byEnd("callback")} called back, ` +
+      `${duration(minutes)} in total; ${byEnd("completed")} finished, ` +
       `${byEnd("user")} ended early`,
   ].join("\n");
 }

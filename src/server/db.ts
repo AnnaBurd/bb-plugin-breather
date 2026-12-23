@@ -62,8 +62,9 @@ const MIGRATIONS = [
    )`,
 ];
 
-export type NudgeOutcome = "accepted" | "dismissed" | "snoozed" | "ignored";
-export type BreakEndedBy = "completed" | "user" | "callback" | "interrupted";
+/** "withdrawn": taken back before it was answered (you opened a finished thread). */
+export type NudgeOutcome = "accepted" | "dismissed" | "snoozed" | "ignored" | "withdrawn";
+export type BreakEndedBy = "completed" | "user" | "interrupted";
 
 export type NudgeRow = {
   id: number;

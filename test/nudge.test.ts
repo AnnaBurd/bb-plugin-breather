@@ -52,6 +52,12 @@ describe("decideNudge", () => {
     assert.equal(blocked({ ...looping, lastInputAt: NOW - 2 * MIN }), "not-present");
     assert.equal(blocked({ ...looping, lastInputAt: null }), "not-present");
   });
+  it("never interrupts while the thread on screen is finished and being read", () => {
+    assert.equal(blocked({ ...looping, viewingRunning: false }), "reading");
+    assert.equal(blocked({ ...looping, viewingRunning: true }), "nudge");
+    assert.equal(blocked({ ...looping, viewingRunning: null }), "nudge");
+  });
+
   it("respects disable, active breaks, pending nudges, snooze and the daily cap", () => {
     assert.equal(blocked(looping, fresh, { ...config, enabled: false }), "disabled");
     assert.equal(blocked(looping, { ...fresh, breakActive: true }), "break-active");

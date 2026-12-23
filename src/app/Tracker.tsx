@@ -15,7 +15,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "../shared/contract.ts";
 import type { TrackEvent, WireThreadSnapshot } from "../shared/schemas.ts";
-import { WINDOW_ID } from "./identity.ts";
+import { setFocusedThread, WINDOW_ID } from "./identity.ts";
 
 const FLUSH_MS = 2_000;
 const HEARTBEAT_MS = 60_000;
@@ -163,6 +163,10 @@ export function Tracker() {
   const visibleThreadIds = split?.panes.map((pane) => pane.threadId) ?? [context.threadId];
   const visibleRef = useRef<(string | null)[]>([]);
   const initialized = useRef(false);
+
+  // Share the thread on screen right away (no settle delay), so the break UI
+  // can take a suggestion back the moment you open a finished thread.
+  useEffect(() => setFocusedThread(focusedThreadId), [focusedThreadId]);
 
   useEffect(() => {
     const previouslyVisible = visibleRef.current;

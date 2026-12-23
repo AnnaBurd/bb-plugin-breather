@@ -21,17 +21,10 @@ export default definePluginApp((app) => {
     },
   });
   app.commands.register({
-    id: "take-calm-break",
-    title: "Breather: Calm break (breathing, eyes, water)",
+    id: "preview-suggestion",
+    title: "Breather: Preview the suggestion",
     run: () => {
-      requestBreak("calm");
-    },
-  });
-  app.commands.register({
-    id: "take-move-break",
-    title: "Breather: Desk exercise break",
-    run: () => {
-      requestBreak("move");
+      requestBreak("preview");
     },
   });
 });

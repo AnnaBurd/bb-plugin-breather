@@ -11,6 +11,7 @@ import {
   type NudgeHistory,
   type Sensitivity,
 } from "../core/nudge.ts";
+import type { InvitationFacts } from "../core/copy.ts";
 import type { Status } from "../core/report.ts";
 import { pickActivity, type ActivityStyle, type PostureSetting } from "../core/routine.ts";
 import type { BreakPlan, NudgePayload } from "../shared/contract.ts";
@@ -35,7 +36,7 @@ export type CoachSettings = {
 };
 
 type ActiveBreak = { plan: BreakPlan; expiresAt: number };
-type PendingNudge = { id: number; windowId: string; expiresAt: number };
+type PendingNudge = { id: number; windowId: string; expiresAt: number; activityId: string };
 
 export type CoachDeps = {
   db: BreatherDb;
@@ -91,7 +92,8 @@ export function createCoach(deps: CoachDeps) {
   }
 
   function history(at: number): NudgeHistory {
-    const recent = deps.db.recentNudges(20);
+    // A withdrawn suggestion was taken back unanswered: it doesn't count.
+    const recent = deps.db.recentNudges(20).filter((n) => n.outcome !== "withdrawn");
     let consecutiveDismissals = 0;
     for (const n of recent) {
       if (n.outcome === "accepted") break;
@@ -118,8 +120,12 @@ export function createCoach(deps: CoachDeps) {
       (latest, w) => (w.lastInputAt !== null && (latest === null || w.lastInputAt > latest) ? w.lastInputAt : latest),
       null,
     );
+    const target = targetWindow(status);
+    const viewing = status.windows.find((w) => w.windowId === target)?.threadId ?? null;
+    const viewingRunning =
+      viewing === null ? null : status.watched.find((t) => t.id === viewing)?.state === "running";
     const decision = decideNudge(
-      { loopScore: status.loop.score, quiet: status.quiet, present: present.length > 0, lastInputAt },
+      { loopScore: status.loop.score, quiet: status.quiet, present: present.length > 0, lastInputAt, viewingRunning },
       h,
       nudgeConfig(deps.settings()),
       at,
@@ -135,26 +141,46 @@ export function createCoach(deps: CoachDeps) {
     return (byRecency.find((w) => w.present) ?? byRecency[0])?.windowId ?? null;
   }
 
+  /** The numbers the suggestion shows. */
+  function facts(status: Status, at: number): InvitationFacts {
+    const lastBreak = deps.db.lastBreakAt();
+    return {
+      checks: status.loop.recent.skim + status.loop.recent.peek,
+      runningCount: status.watched.filter((t) => t.state === "running").length,
+      untilMs: status.quiet.quiet ? Math.round(status.quiet.untilMs) : 0,
+      sinceBreakMs: lastBreak === null ? null : Math.max(0, at - lastBreak),
+    };
+  }
+
+  /** A weighted-random activity that avoids what the last breaks did. */
+  function choose(style: ActivityStyle, lean: "move" | "calm" | null) {
+    const recentIds = deps.db.recentActivityIds(3);
+    const recentAreas = recentIds
+      .map((id) => activityById(id)?.area)
+      .filter((area): area is Area => area !== undefined);
+    return pickActivity({ style, posture: deps.settings().posture, recentIds, recentAreas, lean });
+  }
+
+  function leanNow(status: Status, at: number): "move" | "calm" | null {
+    return breakLean({
+      loopScore: status.loop.score,
+      loopThreshold: nudgeConfig(deps.settings()).loopThreshold,
+      lastBreakAt: deps.db.lastBreakAt(),
+      now: at,
+    });
+  }
+
   function planBreak(input: {
     source: "nudge" | "manual";
     nudgeId: number | null;
     style: ActivityStyle;
     lean: "move" | "calm" | null;
-    status: Status;
+    /** Play this activity (the one the suggestion showed) instead of picking. */
+    activityId?: string;
     at: number;
   }): BreakPlan {
-    const settings = deps.settings();
-    const recentIds = deps.db.recentActivityIds(3);
-    const recentAreas = recentIds
-      .map((id) => activityById(id)?.area)
-      .filter((area): area is Area => area !== undefined);
-    const activity = pickActivity({
-      style: input.style,
-      posture: settings.posture,
-      recentIds,
-      recentAreas,
-      lean: input.lean,
-    });
+    const chosen = input.activityId === undefined ? undefined : activityById(input.activityId);
+    const activity = chosen ?? choose(input.style, input.lean);
     const activityIds = [activity.id];
     const plannedSec = estimateSeconds(activity);
     const breakId = deps.db.startBreak({
@@ -169,7 +195,6 @@ export function createCoach(deps: CoachDeps) {
       breakId,
       source: input.source,
       activityIds,
-      watchedIds: input.status.watched.map((t) => t.id).slice(0, 100),
       plannedSec,
       startedAt: input.at,
     };
@@ -185,6 +210,11 @@ export function createCoach(deps: CoachDeps) {
 
     decide(status: Status) {
       return decide(status, now());
+    },
+
+    /** The suggestion numbers right now (for "Preview the suggestion"). */
+    facts(): InvitationFacts {
+      return facts(deps.status(), now());
     },
 
     /** Called after window reports; nudges when the rule says so. */
@@ -203,50 +233,52 @@ export function createCoach(deps: CoachDeps) {
         loopScore: status.loop.score,
         quietMs: Math.round(status.quiet.untilMs),
       });
-      pending = { id, windowId, expiresAt: at + NUDGE_TTL_MS };
+      const activity = choose(deps.settings().activityStyle, leanNow(status, at));
+      pending = { id, windowId, expiresAt: at + NUDGE_TTL_MS, activityId: activity.id };
       const payload: NudgePayload = {
         nudgeId: id,
         windowId,
-        checks: status.loop.recent.skim + status.loop.recent.peek,
-        runningCount: status.quiet.runningIds.length,
-        untilMs: Math.round(status.quiet.untilMs),
+        ...facts(status, at),
+        activityId: activity.id,
         expiresAt: pending.expiresAt,
       };
       deps.publish("nudge", payload);
       deps.log(`nudged window ${windowId} (loop ${status.loop.score.toFixed(1)}, quiet ~${Math.round(status.quiet.untilMs / 1000)}s)`);
     },
 
-    async respond(nudgeId: number, action: "accept" | "dismiss" | "snooze"): Promise<BreakPlan | null> {
+    /** `activityId` is the activity the suggestion showed (possibly shuffled there). */
+    async respond(
+      nudgeId: number,
+      action: "accept" | "dismiss" | "snooze" | "withdraw",
+      activityId?: string,
+    ): Promise<BreakPlan | null> {
       const at = now();
-      const outcome: NudgeOutcome = action === "accept" ? "accepted" : action === "dismiss" ? "dismissed" : "snoozed";
+      const outcome: NudgeOutcome = (
+        { accept: "accepted", dismiss: "dismissed", snooze: "snoozed", withdraw: "withdrawn" } as const
+      )[action];
       const recorded = deps.db.respondNudge(nudgeId, outcome, at);
+      const shown = pending?.id === nudgeId ? pending.activityId : undefined;
       if (pending?.id === nudgeId) pending = null;
       if (!recorded) return null; // already answered or expired
       if (action === "snooze") {
         await deps.setSnoozedUntil(at + 60 * MIN);
         return null;
       }
-      if (action === "dismiss") return null;
+      if (action === "dismiss" || action === "withdraw") return null;
       if (active !== null) return active.plan;
       const status = deps.status();
-      const settings = deps.settings();
       return planBreak({
         source: "nudge",
         nudgeId,
-        style: settings.activityStyle,
-        lean: breakLean({
-          loopScore: status.loop.score,
-          loopThreshold: nudgeConfig(settings).loopThreshold,
-          lastBreakAt: deps.db.lastBreakAt(),
-          now: at,
-        }),
-        status,
+        style: deps.settings().activityStyle,
+        lean: leanNow(status, at),
+        activityId: activityId ?? shown,
         at,
       });
     },
 
     /** A break the user asked for (command palette or CLI). */
-    startManual(style: "calm" | "move" | "surprise"): { plan: BreakPlan; windowId: string | null } {
+    startManual(style: "calm" | "move" | "surprise", activityId?: string): { plan: BreakPlan; windowId: string | null } {
       const at = now();
       settle(at);
       const status = deps.status();
@@ -260,7 +292,7 @@ export function createCoach(deps: CoachDeps) {
         nudgeId: null,
         style: style === "surprise" ? deps.settings().activityStyle : style,
         lean: null,
-        status,
+        activityId,
         at,
       });
       return { plan, windowId: targetWindow(status) };

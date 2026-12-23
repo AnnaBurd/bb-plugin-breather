@@ -1,21 +1,16 @@
-// Plays a break: one activity, step by step, with a picture of the movement
-// and a rep counter (auto-pace or manual), holds, sides, sets, rests and box
-// breathing. "Another one" adds a fresh activity at the end. Calls onFinish
-// once with what actually ran.
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  type Activity,
-  planSteps,
-  type Step,
-  stepSeconds,
-} from "../core/activities.ts";
+// Plays a break: one activity, shown large and calm. A moving figure, a
+// count or timer with its cue, one instruction line at a time, and as few
+// controls as possible (pause, and "Rep done" when counting by hand).
+// Calls onFinish once with what ran.
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type Activity, planSteps, type Step, stepSeconds } from "../core/activities.ts";
+import { CLOSINGS, pickClosing } from "../core/copy.ts";
 import { figureFor } from "../core/figures.ts";
-import { type ActivityStyle, isCalm, pickActivity, type PostureSetting } from "../core/routine.ts";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
-import { cn } from "@/lib/utils";
 import { Figure } from "./Figure.tsx";
-import { clockText, Ring, useNow, usePrefersReducedMotion } from "./ui.tsx";
+import { lastClosing, rememberClosing } from "./identity.ts";
+import { clockText, Stage, useNow, usePrefersReducedMotion } from "./ui.tsx";
 
 export type BreakItemResult = {
   activityId: string;
@@ -24,64 +19,19 @@ export type BreakItemResult = {
   repsDone: number | null;
 };
 
-export type Callback = { threadId: string; title: string };
-
-const GET_READY: Step = { type: "rest", sec: 4, label: "Get ready" };
-
-function stepsFor(activity: Activity): Step[] {
-  return [GET_READY, ...planSteps(activity)];
-}
-
-function hasReps(activity: Activity): boolean {
-  return activity.mode === "reps";
-}
+const GET_READY: Step = { type: "rest", sec: 5, label: "Get ready" };
+const INSTRUCTION_EVERY_MS = 6000;
+const SAFETY = "Move gently and stop if anything hurts.";
 
 type PlayerState = {
-  routine: Activity[];
-  index: number;
   stepIndex: number;
   stepStartedAt: number;
   pausedAt: number | null;
   pausedTotal: number;
   manualReps: number;
-  repsAccum: number;
-  results: BreakItemResult[];
+  repsDone: number;
   done: boolean;
 };
-
-function startState(routine: Activity[]): PlayerState {
-  return {
-    routine,
-    index: 0,
-    stepIndex: 0,
-    stepStartedAt: Date.now(),
-    pausedAt: null,
-    pausedTotal: 0,
-    manualReps: 0,
-    repsAccum: 0,
-    results: [],
-    done: false,
-  };
-}
-
-function finishActivity(s: PlayerState, result: Omit<BreakItemResult, "activityId">): PlayerState {
-  const activity = s.routine[s.index]!;
-  const results = [...s.results, { activityId: activity.id, ...result }];
-  if (s.index + 1 < s.routine.length) {
-    return {
-      ...s,
-      index: s.index + 1,
-      stepIndex: 0,
-      stepStartedAt: Date.now(),
-      pausedAt: null,
-      pausedTotal: 0,
-      manualReps: 0,
-      repsAccum: 0,
-      results,
-    };
-  }
-  return { ...s, results, done: true, pausedAt: null };
-}
 
 function isStepComplete(step: Step, elapsedMs: number, auto: boolean, manualReps: number): boolean {
   if (step.type === "reps" && !auto) return manualReps >= step.reps;
@@ -89,79 +39,63 @@ function isStepComplete(step: Step, elapsedMs: number, auto: boolean, manualReps
 }
 
 export function BreakPlayer({
-  routine: initialRoutine,
-  style,
-  posture,
-  defaultAuto,
-  callback,
+  activity,
+  defaultAuto: auto,
   onFinish,
-  onOpenCallback,
+  endRef,
 }: {
-  routine: Activity[];
-  style: ActivityStyle;
-  posture: PostureSetting;
+  activity: Activity;
   defaultAuto: boolean;
-  callback: Callback | null;
   onFinish: (endedBy: "completed" | "user", items: BreakItemResult[]) => void;
-  onOpenCallback: (items: BreakItemResult[]) => void;
+  /** Set to a function that ends the break (used for Escape). */
+  endRef: { current: (() => void) | null };
 }) {
-  const [state, setState] = useState(() => startState(initialRoutine));
-  const [auto, setAuto] = useState(defaultAuto);
-  const autoRef = useRef(auto);
-  autoRef.current = auto;
+  const [steps] = useState(() => [GET_READY, ...planSteps(activity)]);
+  const [state, setState] = useState<PlayerState>(() => ({
+    stepIndex: 0,
+    stepStartedAt: Date.now(),
+    pausedAt: null,
+    pausedTotal: 0,
+    manualReps: 0,
+    repsDone: 0,
+    done: false,
+  }));
+  const [closingIndex] = useState(() => pickClosing(lastClosing()));
+  const closing = CLOSINGS[closingIndex]!;
+  useEffect(() => {
+    if (state.done) rememberClosing(closingIndex);
+  }, [state.done, closingIndex]);
   const reducedMotion = usePrefersReducedMotion();
   const now = useNow(100, !state.done && state.pausedAt === null);
 
-  const activity = state.routine[state.index]!;
-  const steps = stepsFor(activity);
   const step = steps[state.stepIndex]!;
   const elapsedMs = Math.max(0, (state.pausedAt ?? now) - state.stepStartedAt - state.pausedTotal);
+  const paused = state.pausedAt !== null;
+  const counted = activity.mode === "reps";
 
   const nextStep = useCallback(() => {
     setState((s) => {
       if (s.done) return s;
-      const current = s.routine[s.index]!;
-      const currentSteps = stepsFor(current);
-      const currentStep = currentSteps[s.stepIndex]!;
-      const repsAccum =
-        s.repsAccum +
-        (currentStep.type === "reps" ? (autoRef.current ? currentStep.reps : s.manualReps) : 0);
-      if (s.stepIndex + 1 < currentSteps.length) {
-        return {
-          ...s,
-          stepIndex: s.stepIndex + 1,
-          stepStartedAt: Date.now(),
-          pausedTotal: 0,
-          manualReps: 0,
-          repsAccum,
-        };
+      const current = steps[s.stepIndex]!;
+      const repsDone = s.repsDone + (current.type === "reps" ? (auto ? current.reps : s.manualReps) : 0);
+      if (s.stepIndex + 1 < steps.length) {
+        return { ...s, stepIndex: s.stepIndex + 1, stepStartedAt: Date.now(), pausedAt: null, pausedTotal: 0, manualReps: 0, repsDone };
       }
-      return finishActivity({ ...s, repsAccum }, {
-        completed: true,
-        skipped: false,
-        repsDone: hasReps(current) ? repsAccum : null,
-      });
+      return { ...s, repsDone, done: true, pausedAt: null };
     });
-  }, []);
+  }, [auto, steps]);
 
   // Advance when the step is over.
   useEffect(() => {
-    if (state.done || state.pausedAt !== null) return;
+    if (state.done || paused) return;
     if (isStepComplete(step, elapsedMs, auto, state.manualReps)) nextStep();
-  }, [now, state.done, state.pausedAt, state.manualReps, step, elapsedMs, auto, nextStep]);
+  }, [now, state.done, paused, state.manualReps, step, elapsedMs, auto, nextStep]);
 
-  const results = (): BreakItemResult[] =>
-    state.done
-      ? state.results
-      : [
-          ...state.results,
-          {
-            activityId: activity.id,
-            completed: false,
-            skipped: false,
-            repsDone: hasReps(activity) ? state.repsAccum : null,
-          },
-        ];
+  const results = (): BreakItemResult[] => [
+    { activityId: activity.id, completed: state.done, skipped: false, repsDone: counted ? state.repsDone : null },
+  ];
+  const end = () => onFinish(state.done ? "completed" : "user", results());
+  endRef.current = end;
 
   const togglePause = () =>
     setState((s) =>
@@ -169,268 +103,143 @@ export function BreakPlayer({
         ? { ...s, pausedAt: Date.now() }
         : { ...s, pausedTotal: s.pausedTotal + (Date.now() - s.pausedAt), pausedAt: null },
     );
-  const skip = () =>
-    setState((s) =>
-      finishActivity(s, {
-        completed: false,
-        skipped: true,
-        repsDone: hasReps(s.routine[s.index]!) ? s.repsAccum : null,
-      }),
-    );
-  const fresh = { stepIndex: 0, pausedAt: null, pausedTotal: 0, manualReps: 0, repsAccum: 0 };
-  /** Swap the current activity for another of the same family (calm or moving). */
-  const swap = () =>
-    setState((s) => {
-      const current = s.routine[s.index]!;
-      const ids = s.routine.map((a) => a.id);
-      const replacement = pickActivity({
-        style: isCalm(current) ? "calm" : "move",
-        posture,
-        recentIds: ids,
-        recentAreas: [current.area],
-        exclude: ids,
-      });
-      if (replacement.id === current.id) return s;
-      const routine = [...s.routine];
-      routine[s.index] = replacement;
-      return { ...s, ...fresh, routine, stepStartedAt: Date.now() };
-    });
-  /** After the summary: one more activity, different from what ran. */
-  const another = () =>
-    setState((s) => {
-      const ids = s.routine.map((a) => a.id);
-      const next = pickActivity({
-        style,
-        posture,
-        recentIds: [...ids].reverse(),
-        recentAreas: s.routine.map((a) => a.area).reverse(),
-        exclude: ids,
-      });
-      return { ...s, ...fresh, routine: [...s.routine, next], index: s.routine.length, stepStartedAt: Date.now(), done: false };
-    });
   const repDone = () => setState((s) => ({ ...s, manualReps: s.manualReps + 1 }));
 
-  const paused = state.pausedAt !== null;
-  const end = () => onFinish(state.done ? "completed" : "user", results());
-  const endRef = useRef(end);
-  endRef.current = end;
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      event.preventDefault();
-      endRef.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
   const spec = figureFor(activity.id);
-  const stepView = (
-    <StepView
-      step={step}
-      elapsedMs={elapsedMs}
-      auto={auto}
-      manualReps={state.manualReps}
-      reducedMotion={reducedMotion}
-      paused={paused}
-    />
-  );
+  const lines = step === GET_READY ? [activity.caution ?? SAFETY] : activity.instructions;
+  const line = lines[Math.floor(now / INSTRUCTION_EVERY_MS) % lines.length]!;
+  const manualReps = step.type === "reps" && !auto;
 
   return (
-    <div className="flex flex-col gap-4 p-5 sm:p-6">
-      <header className="flex items-center gap-2">
-        <Icon name="Wind" className="size-4 text-muted-foreground" />
-        <span className="text-sm font-medium">Breather</span>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="ml-auto size-8 text-muted-foreground"
-          aria-label="End break (Escape)"
-          onClick={end}
+    <div className="flex flex-col">
+      <Button
+        variant="ghost"
+        size="icon"
+        className="absolute right-3 top-3 z-20 size-8 text-muted-foreground"
+        aria-label="End break (Esc)"
+        onClick={end}
+      >
+        <Icon name="X" className="size-4" />
+      </Button>
+
+      <div className="flex flex-col items-center gap-5 px-6 pb-6 pt-6">
+        <h2 className="flex min-h-7 items-center px-8 text-center text-xl font-semibold text-balance">
+          {state.done ? closing.title : activity.title}
+        </h2>
+        <Stage className="h-[min(300px,36vh)] min-h-[170px] w-full">
+          {state.done ? (
+            <div className="flex size-20 items-center justify-center rounded-full bg-[var(--breather)] text-white motion-safe:animate-in motion-safe:zoom-in-50">
+              <Icon name="Check" className="size-10" />
+            </div>
+          ) : spec === undefined ? (
+            <BreathCircle step={step} elapsedMs={elapsedMs} reducedMotion={reducedMotion || paused} />
+          ) : (
+            <Figure
+              key={state.stepIndex}
+              spec={spec}
+              step={step}
+              startedAt={state.stepStartedAt + state.pausedTotal}
+              frozenAtMs={paused ? elapsedMs : null}
+              reducedMotion={reducedMotion}
+              label={`How to do it: ${activity.title}`}
+              className="h-full w-auto max-w-full"
+            />
+          )}
+        </Stage>
+
+        {state.done ? (
+          <div className="h-[118px]" aria-hidden="true" />
+        ) : (
+          <Counter step={step} elapsedMs={elapsedMs} auto={auto} manualReps={state.manualReps} />
+        )}
+
+        <p
+          key={state.done ? "done" : line}
+          className="flex min-h-10 max-w-md items-center justify-center text-center text-sm text-balance text-muted-foreground motion-safe:animate-in motion-safe:fade-in-0"
         >
-          <Icon name="X" className="size-4" />
-        </Button>
-      </header>
+          {state.done ? closing.line : line}
+        </p>
 
-      {callback === null ? null : (
-        <div role="alert" className="flex flex-col gap-2 rounded-md border border-border bg-secondary p-3 text-sm">
-          <span>
-            <span className="font-medium">{callback.title}</span> needs you.
-          </span>
-          <div className="flex gap-2">
-            <Button size="sm" onClick={() => onOpenCallback(results())}>
-              Open thread
+        <div className="flex h-11 items-center gap-3">
+          {state.done ? (
+            <Button autoFocus className="h-11 rounded-full px-8" onClick={end}>
+              Back to work
             </Button>
-            <Button size="sm" variant="ghost" onClick={end}>
-              End break
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {state.done ? (
-        <Summary
-          routine={state.routine}
-          results={state.results}
-          onDone={() => onFinish("completed", state.results)}
-          onAnother={state.routine.length < 12 ? another : null}
-        />
-      ) : (
-        <>
-          <div className="grid items-center gap-6 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-            <div className="flex items-center justify-center rounded-lg bg-secondary/40 p-2">
-              {spec === undefined ? (
-                <div className="py-4">{stepView}</div>
-              ) : (
-                <Figure
-                  key={`${activity.id}:${state.stepIndex}`}
-                  spec={spec}
-                  step={step}
-                  startedAt={state.stepStartedAt + state.pausedTotal}
-                  frozenAtMs={paused ? elapsedMs : null}
-                  reducedMotion={reducedMotion}
-                  label={`Illustration: ${activity.title}`}
-                  className="max-w-[360px]"
-                />
-              )}
-            </div>
-            <div className="flex flex-col gap-3">
-              <div>
-                <h2 className="text-xl font-semibold leading-tight">{activity.title}</h2>
-                <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
-                  {activity.instructions.map((line) => (
-                    <li key={line}>{line}</li>
-                  ))}
-                </ul>
-                {activity.caution === undefined ? null : (
-                  <p className="mt-2 text-xs text-muted-foreground">⚠ {activity.caution}</p>
-                )}
-              </div>
-              {spec === undefined ? null : stepView}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {step.type === "reps" && !auto ? (
-              <Button autoFocus onClick={repDone} disabled={paused}>
-                Rep done
-              </Button>
-            ) : null}
-            <Button variant="outline" size="sm" onClick={togglePause}>
-              <Icon name={paused ? "Play" : "Pause"} className="size-4" />
-              {paused ? "Resume" : "Pause"}
-            </Button>
-            <Button variant="ghost" size="sm" onClick={swap} aria-label="Swap for another activity">
-              <Icon name="Shuffle" className="size-4" />
-              Swap
-            </Button>
-            <Button variant="ghost" size="sm" onClick={skip}>
-              Skip
-            </Button>
-            {hasReps(activity) ? (
+          ) : (
+            <>
               <Button
-                variant="ghost"
-                size="sm"
-                className="ml-auto text-xs text-muted-foreground"
-                aria-pressed={auto}
-                onClick={() => setAuto((a) => !a)}
-                aria-label={auto ? "Counting on a tempo. Switch to counting by hand." : "Counting by hand. Switch to auto-pace."}
+                variant={manualReps ? "outline" : "secondary"}
+                size="icon"
+                className="size-11 rounded-full"
+                aria-label={paused ? "Resume" : "Pause"}
+                onClick={togglePause}
               >
-                {auto ? "Auto-pace" : "Manual"}
+                <Icon name={paused ? "Play" : "Pause"} className="size-5" />
               </Button>
-            ) : null}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Move gently and stop if anything hurts. Not medical advice.
-          </p>
-        </>
-      )}
+              {manualReps ? (
+                <Button autoFocus className="h-11 rounded-full px-6" onClick={repDone} disabled={paused}>
+                  Rep done
+                </Button>
+              ) : null}
+            </>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
 
-function StepView({
-  step,
-  elapsedMs,
-  auto,
-  manualReps,
-  reducedMotion,
-  paused,
-}: {
-  step: Step;
-  elapsedMs: number;
-  auto: boolean;
-  manualReps: number;
-  reducedMotion: boolean;
-  paused: boolean;
-}) {
-  const sideLabel =
-    "side" in step && step.side !== undefined ? (step.side === "left" ? "Left side" : "Right side") : null;
-  const setLabel = "sets" in step && step.sets > 1 ? `Set ${step.set} of ${step.sets}` : null;
-  const meta = [sideLabel, setLabel].filter((x) => x !== null).join(" · ");
-
-  let body;
+function Counter({ step, elapsedMs, auto, manualReps }: { step: Step; elapsedMs: number; auto: boolean; manualReps: number }) {
+  const side = "side" in step && step.side !== undefined ? (step.side === "left" ? "Left side" : "Right side") : null;
+  let big: ReactNode;
+  let cue: ReactNode = null;
   switch (step.type) {
     case "reps": {
-      const periodMs = (step.tempo.up + step.tempo.down) * 1000;
-      const within = elapsedMs % periodMs;
-      const cue = within < step.tempo.up * 1000 ? step.tempo.upCue : step.tempo.downCue;
+      const upMs = step.tempo.up * 1000;
+      const periodMs = upMs + step.tempo.down * 1000;
+      const goingUp = elapsedMs % periodMs < upMs;
       const count = auto ? Math.min(step.reps, Math.floor(elapsedMs / periodMs) + 1) : manualReps;
-      const progress = auto ? within / periodMs : manualReps / step.reps;
-      body = (
-        <Ring progress={progress}>
-          <span className="text-5xl font-semibold tabular-nums">
-            {count}
-            <span className="text-lg text-muted-foreground">/{step.reps}</span>
-          </span>
-          <span aria-live="polite" className="mt-1 text-sm text-muted-foreground">
-            {cue}
-          </span>
-        </Ring>
+      big = (
+        <>
+          {count}
+          <span className="text-2xl font-normal text-muted-foreground"> / {step.reps}</span>
+        </>
       );
+      cue = auto ? (goingUp ? step.tempo.upCue : step.tempo.downCue) : "At your own pace";
       break;
     }
     case "hold":
-    case "timed":
-    case "rest": {
-      const totalMs = step.sec * 1000;
-      const label = step.type === "hold" ? "Hold" : step.type === "rest" ? step.label : "";
-      body = (
-        <Ring progress={elapsedMs / totalMs}>
-          <span className="text-5xl font-semibold tabular-nums">{clockText(step.sec - elapsedMs / 1000)}</span>
-          {label === "" ? null : (
-            <span aria-live="polite" className="mt-1 text-sm text-muted-foreground">
-              {label}
-            </span>
-          )}
-        </Ring>
-      );
+      big = clockText(step.sec - elapsedMs / 1000);
+      cue = "Hold and breathe";
       break;
-    }
+    case "timed":
+      big = clockText(step.sec - elapsedMs / 1000);
+      break;
+    case "rest":
+      big = clockText(step.sec - elapsedMs / 1000);
+      cue = step.label;
+      break;
     case "breath": {
-      body = <Breath step={step} elapsedMs={elapsedMs} reducedMotion={reducedMotion || paused} />;
+      const b = breathAt(step, elapsedMs);
+      big = clockText(b.phase.sec - b.within);
+      cue = b.phase.cue;
       break;
     }
   }
-
   return (
-    <div className="flex flex-col items-center gap-1 py-1">
-      {meta === "" ? null : <span className="text-xs font-medium text-muted-foreground">{meta}</span>}
-      {body}
+    <div className="flex h-[118px] flex-col items-center justify-start gap-1.5">
+      <span className="h-[60px] text-6xl font-semibold leading-none tabular-nums">{big}</span>
+      <span aria-live="polite" className="h-6 text-base font-medium text-[var(--breather)]">
+        {cue}
+      </span>
+      <span className="h-5 text-sm text-muted-foreground">{side}</span>
     </div>
   );
 }
 
-const BREATH_SMALL = 0.55;
+const BREATH_SMALL = 0.5;
 
-function Breath({
-  step,
-  elapsedMs,
-  reducedMotion,
-}: {
-  step: Extract<Step, { type: "breath" }>;
-  elapsedMs: number;
-  reducedMotion: boolean;
-}) {
+function breathAt(step: Extract<Step, { type: "breath" }>, elapsedMs: number) {
   const cycleSec = step.pattern.reduce((sum, p) => sum + p.sec, 0);
   const t = elapsedMs / 1000;
   const cycleIndex = Math.min(step.cycles - 1, Math.floor(t / cycleSec));
@@ -441,92 +250,46 @@ function Breath({
     phaseIndex++;
   }
   const phase = step.pattern[phaseIndex]!;
-  // Size the circle holds at: full after breathing in, small after breathing out.
+  // The size the circle holds at: full after breathing in, small after breathing out.
   const lastMove = step.pattern
     .slice(0, phaseIndex + 1)
     .reverse()
     .find((p) => p.cue !== "Hold");
-  const restingScale = lastMove?.cue === "Breathe in" ? 1 : BREATH_SMALL;
-
-  const circle = useRef<HTMLDivElement>(null);
-  const phaseKey = `${cycleIndex}:${phaseIndex}`;
-  const withinRef = useRef(within);
-  withinRef.current = within;
-  useEffect(() => {
-    const el = circle.current;
-    if (el === null || reducedMotion || phase.cue === "Hold" || typeof el.animate !== "function") return;
-    const [from, to] = phase.cue === "Breathe in" ? [BREATH_SMALL, 1] : [1, BREATH_SMALL];
-    // Start part-way through when resuming mid-phase.
-    const animation = el.animate(
-      [{ transform: `scale(${from})` }, { transform: `scale(${to})` }],
-      { duration: phase.sec * 1000, delay: -withinRef.current * 1000, easing: "ease-in-out", fill: "forwards" },
-    );
-    return () => animation.cancel();
-  }, [phaseKey, reducedMotion, phase.cue, phase.sec]);
-
-  return (
-    <div className="flex flex-col items-center gap-2">
-      <div className="relative flex size-[200px] items-center justify-center">
-        <div
-          ref={circle}
-          aria-hidden="true"
-          className="absolute inset-0 rounded-full bg-secondary"
-          style={{ transform: `scale(${reducedMotion ? 1 : restingScale})` }}
-        />
-        <div className="relative flex flex-col items-center">
-          <span aria-live="polite" className="text-base font-medium">
-            {phase.cue}
-          </span>
-          <span className="text-2xl font-semibold tabular-nums">{clockText(phase.sec - within)}</span>
-        </div>
-      </div>
-      <span className="text-xs text-muted-foreground">
-        Breath {cycleIndex + 1} of {step.cycles}
-      </span>
-    </div>
-  );
+  return { cycleIndex, phaseIndex, within, phase, restingScale: lastMove?.cue === "Breathe in" ? 1 : BREATH_SMALL };
 }
 
-function Summary({
-  routine,
-  results,
-  onDone,
-  onAnother,
-}: {
-  routine: Activity[];
-  results: BreakItemResult[];
-  onDone: () => void;
-  onAnother: (() => void) | null;
-}) {
-  const titles = new Map(routine.map((a) => [a.id, a.title]));
+/** The box-breathing visual: a circle that grows and shrinks with the breath. */
+function BreathCircle({ step, elapsedMs, reducedMotion }: { step: Step; elapsedMs: number; reducedMotion: boolean }) {
+  const breath = step.type === "breath" ? breathAt(step, elapsedMs) : null;
+  const circle = useRef<HTMLDivElement>(null);
+  const phaseKey = breath === null ? "none" : `${breath.cycleIndex}:${breath.phaseIndex}`;
+  const withinRef = useRef(0);
+  withinRef.current = breath?.within ?? 0;
+  const cue = breath?.phase.cue;
+  const sec = breath?.phase.sec ?? 0;
+  useEffect(() => {
+    const el = circle.current;
+    if (el === null || reducedMotion || cue === undefined || cue === "Hold" || typeof el.animate !== "function") return;
+    const [from, to] = cue === "Breathe in" ? [BREATH_SMALL, 1] : [1, BREATH_SMALL];
+    // Start part-way through when resuming mid-phase.
+    const animation = el.animate([{ transform: `scale(${from})` }, { transform: `scale(${to})` }], {
+      duration: sec * 1000,
+      delay: -withinRef.current * 1000,
+      easing: "ease-in-out",
+      fill: "forwards",
+    });
+    return () => animation.cancel();
+  }, [phaseKey, reducedMotion, cue, sec]);
+  const scale = breath === null ? BREATH_SMALL : reducedMotion ? 0.8 : breath.restingScale;
   return (
-    <div className="flex flex-col gap-3">
-      <p className="text-base font-semibold">Nice, that's a breather.</p>
-      <ul className="space-y-1 text-sm">
-        {results.map((r, i) => (
-          <li key={`${r.activityId}-${i}`} className="flex items-center gap-2">
-            <Icon
-              name={r.completed ? "Check" : "Minus"}
-              className={cn("size-4", r.completed ? "text-foreground" : "text-muted-foreground")}
-            />
-            <span className={cn(!r.completed && "text-muted-foreground")}>{titles.get(r.activityId) ?? r.activityId}</span>
-            <span className="ml-auto text-xs text-muted-foreground">
-              {r.skipped ? "skipped" : r.repsDone !== null && r.repsDone > 0 ? `${r.repsDone} reps` : r.completed ? "done" : ""}
-            </span>
-          </li>
-        ))}
-      </ul>
-      <div className="flex gap-2">
-        <Button autoFocus onClick={onDone}>
-          Back to work
-        </Button>
-        {onAnother === null ? null : (
-          <Button variant="outline" onClick={onAnother}>
-            <Icon name="Shuffle" className="size-4" />
-            Another one
-          </Button>
-        )}
-      </div>
+    <div className="relative aspect-square h-[85%]">
+      <div className="absolute inset-0 rounded-full border-2 border-dashed border-[var(--breather)]/40" aria-hidden="true" />
+      <div
+        ref={circle}
+        aria-hidden="true"
+        className="absolute inset-0 rounded-full bg-[var(--breather)]/30"
+        style={{ transform: `scale(${scale})` }}
+      />
     </div>
   );
 }

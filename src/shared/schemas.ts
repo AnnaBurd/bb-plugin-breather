@@ -46,8 +46,6 @@ export const breakPlanSchema = z.object({
   breakId: z.number().int(),
   source: z.enum(["nudge", "manual"]),
   activityIds: z.array(z.string().max(64)).min(1).max(8),
-  /** Threads to watch for the callback: the break ends when one needs you. */
-  watchedIds: z.array(id).max(100),
   plannedSec: z.number().int().nonnegative(),
   startedAt: ts,
 });
@@ -62,6 +60,10 @@ export const nudgePayloadSchema = z.object({
   runningCount: z.number().int().nonnegative(),
   /** Predicted time until the next thread needs the user. */
   untilMs: z.number().nonnegative(),
+  /** The activity the suggestion previews; accepting plays it. */
+  activityId: z.string().max(64),
+  /** Since the last break ended or started; null if there has never been one. */
+  sinceBreakMs: z.number().nonnegative().nullable().default(null),
   expiresAt: ts,
 });
 export type NudgePayload = z.infer<typeof nudgePayloadSchema>;

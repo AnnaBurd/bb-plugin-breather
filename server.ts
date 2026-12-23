@@ -174,8 +174,11 @@ export default async function plugin(bb: BbPluginApi) {
       const sentSnapshot = events.some((e) => e.type === "snapshot");
       return { needsSnapshot: !known && !sentSnapshot };
     },
-    nudge_respond: async ({ nudgeId, action }) => ({ plan: await coach.respond(nudgeId, action) }),
-    break_start: ({ style }) => ({ plan: coach.startManual(style).plan }),
+    nudge_respond: async ({ nudgeId, action, activityId }) => ({
+      plan: await coach.respond(nudgeId, action, activityId),
+    }),
+    break_start: ({ style, activityId }) => ({ plan: coach.startManual(style, activityId).plan }),
+    suggestion_facts: () => coach.facts(),
     break_finish: ({ breakId, endedBy, items }) => ({ ok: coach.finish(breakId, endedBy, items) }),
   });
 

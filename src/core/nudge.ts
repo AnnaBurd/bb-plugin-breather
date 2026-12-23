@@ -1,6 +1,7 @@
 // The nudge rule (PLAN.md §5): suggest a break only when the user is
-// looping, every watched thread is busy for a while, and they haven't been
-// nudged recently. Pure, so `status` can explain exactly why not.
+// looping, every watched thread is busy for a while, the thread they're
+// looking at is working (not finished and being read), and they haven't
+// been nudged recently. Pure, so `status` can explain exactly why not.
 import type { QuietWindow } from "./quiet.ts";
 
 export type Sensitivity = "low" | "normal" | "high";
@@ -43,6 +44,11 @@ export type NudgeSignals = {
   quiet: QuietWindow;
   present: boolean;
   lastInputAt: number | null;
+  /**
+   * Whether the thread on screen is running. false: it's finished and
+   * being read, so never interrupt. null: no thread on screen.
+   */
+  viewingRunning?: boolean | null;
 };
 
 export type NudgeBlocker =
@@ -53,6 +59,7 @@ export type NudgeBlocker =
   | "daily-cap"
   | "cooldown"
   | "not-present"
+  | "reading"
   | "loop-low"
   | "not-quiet"
   | "quiet-too-short";
@@ -92,6 +99,7 @@ export function decideNudge(
   const recentInput =
     signals.lastInputAt !== null && now - signals.lastInputAt <= config.presenceInputMs;
   if (!signals.present || !recentInput) return { nudge: false, blockedBy: "not-present" };
+  if (signals.viewingRunning === false) return { nudge: false, blockedBy: "reading" };
   if (signals.loopScore < config.loopThreshold) return { nudge: false, blockedBy: "loop-low" };
   if (!signals.quiet.quiet) return { nudge: false, blockedBy: "not-quiet" };
   if (signals.quiet.untilMs < config.minQuietMs) return { nudge: false, blockedBy: "quiet-too-short" };

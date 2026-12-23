@@ -23,7 +23,10 @@ export const rpcContract = defineRpcContract({
     input: z.object({
       nudgeId: z.number().int(),
       windowId: z.string().min(1).max(40),
-      action: z.enum(["accept", "dismiss", "snooze"]),
+      /** "withdraw": the window took it back (you opened a finished thread). */
+      action: z.enum(["accept", "dismiss", "snooze", "withdraw"]),
+      /** Accept with this activity (the one shown, or a shuffled one). */
+      activityId: z.string().max(64).optional(),
     }),
     output: z.object({ plan: breakPlanSchema.nullable() }),
   },
@@ -31,13 +34,25 @@ export const rpcContract = defineRpcContract({
     input: z.object({
       windowId: z.string().min(1).max(40),
       style: z.enum(["calm", "move", "surprise"]),
+      /** Play this activity instead of picking one. */
+      activityId: z.string().max(64).optional(),
     }),
     output: z.object({ plan: breakPlanSchema }),
+  },
+  /** The numbers a suggestion would show now, for the preview. */
+  suggestion_facts: {
+    input: z.object({}),
+    output: z.object({
+      checks: z.number().int().nonnegative(),
+      runningCount: z.number().int().nonnegative(),
+      untilMs: z.number().nonnegative(),
+      sinceBreakMs: z.number().nonnegative().nullable(),
+    }),
   },
   break_finish: {
     input: z.object({
       breakId: z.number().int(),
-      endedBy: z.enum(["completed", "user", "callback"]),
+      endedBy: z.enum(["completed", "user"]),
       items: z
         .array(
           z.object({
