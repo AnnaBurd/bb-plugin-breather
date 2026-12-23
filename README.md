@@ -4,6 +4,12 @@ A [bb](https://getbb.app) plugin that notices when you keep clicking through
 agent threads that don't need you yet, and offers a one-minute desk break
 while they work.
 
+<p align="center">
+  <img src="docs/images/suggestion-panel.png" width="32%" alt="The suggestion: one sentence about your checking, a preview of the activity, Start or Not now">
+  <img src="docs/images/break-panel.png" width="32%" alt="A break in progress: a stick figure showing the movement, a timer, one instruction line, Pause">
+  <img src="docs/images/done-panel.png" width="32%" alt="The end of a break: a check mark, a kind word, Back to work">
+</p>
+
 ## What it does
 
 **A suggestion, at the right moment.** When you've been checking threads
