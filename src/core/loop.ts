@@ -22,7 +22,7 @@ export const DEFAULT_LOOP_OPTIONS: LoopScoreOptions = {
 export function visitWeight(cls: VisitClass, via: VisitVia): number {
   const base = cls === "skim" ? 1.5 : cls === "peek" ? 1 : 0;
   // A hop to a thread already on screen is cheaper than navigating, but
-  // rapid hopping is still checking (Phase 0, run 2).
+  // rapid hopping is still checking.
   const viaFactor = via === "pane" ? 0.5 : via === "resume" ? 0 : 1;
   return base * viaFactor;
 }

@@ -21,7 +21,7 @@ export function arrivalState(snapshot: ThreadSnapshot | undefined): ArrivalState
   return "idle-read";
 }
 
-/** True when the thread wants the user (Phase 0: these visits are never peeks). */
+/** True when the thread wants the user (these visits are never checking). */
 export function needsUser(state: ArrivalState): boolean {
   return state === "needs-input" || state === "error" || state === "unread";
 }

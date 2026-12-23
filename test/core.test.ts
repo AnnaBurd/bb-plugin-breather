@@ -72,7 +72,7 @@ describe("loopScore", () => {
     assert.ok(Math.abs(halfLife - 0.5) < 1e-9);
     assert.equal(loopScore([{ endedAt: now - 31 * MIN, cls: "peek", via: "navigate" }], now), 0);
   });
-  it("scores the Phase 0 burst well above a single glance", () => {
+  it("scores a real loop burst well above a single glance", () => {
     const now = 100 * MIN;
     const burst = Array.from({ length: 18 }, (_, i) => ({
       endedAt: now - i * 1_400,

@@ -1,4 +1,4 @@
-// Break activities: calm items and desk-safe exercises (PLAN.md §6a).
+// Break activities: calm items and desk-safe exercises (docs/DESIGN.md, Breaks).
 // Static data plus `planSteps`, which expands an activity into the timed
 // steps the break player runs. No floor work, no equipment, quiet.
 

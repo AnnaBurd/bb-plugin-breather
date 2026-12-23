@@ -1,5 +1,5 @@
 // Picks the breather activity: one at a time, at random, weighted so it
-// rotates through the catalog and the body (PLAN.md §6a).
+// rotates through the catalog and the body (docs/DESIGN.md, Breaks).
 import { ACTIVITIES, type Activity, type Area } from "./activities.ts";
 
 export type ActivityStyle = "calm" | "move" | "mixed";

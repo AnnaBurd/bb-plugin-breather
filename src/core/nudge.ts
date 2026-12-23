@@ -1,4 +1,4 @@
-// The nudge rule (PLAN.md §5): suggest a break only when the user is
+// The nudge rule (docs/DESIGN.md): suggest a break only when the user is
 // looping, every watched thread is busy for a while, the thread they're
 // looking at is working (not finished and being read), and they haven't
 // been nudged recently. Pure, so `status` can explain exactly why not.
@@ -106,7 +106,7 @@ export function decideNudge(
   return { nudge: true };
 }
 
-/** Which way a nudged break should lean (PLAN.md §6a). */
+/** Which way a nudged break should lean (docs/DESIGN.md, Breaks). */
 export function breakLean(
   input: { loopScore: number; loopThreshold: number; lastBreakAt: number | null; now: number },
 ): "move" | "calm" | null {

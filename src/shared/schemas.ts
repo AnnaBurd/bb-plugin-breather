@@ -40,7 +40,7 @@ export const trackEventSchema = z.discriminatedUnion("type", [
 export type TrackEvent = z.infer<typeof trackEventSchema>;
 export type WireThreadSnapshot = z.infer<typeof threadSnapshotSchema>;
 
-// ---- Phase 2: nudges and breaks -------------------------------------------
+// ---- nudges and breaks ------------------------------------------------------
 
 export const breakPlanSchema = z.object({
   breakId: z.number().int(),

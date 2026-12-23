@@ -4,7 +4,7 @@
 //   input     — throttled "the user is doing something"
 //   threads   — the live thread list, when its relevant facts change
 //   snapshot  — full state, when the server doesn't know this window
-// See PLAN.md §12 for why focus is derived this way.
+// See docs/DESIGN.md (Findings) for why focus is derived this way.
 import { useEffect, useRef } from "react";
 import {
   experimental_useSidebarThreads,
@@ -19,7 +19,7 @@ import { setFocusedThread, WINDOW_ID } from "./identity.ts";
 
 const FLUSH_MS = 2_000;
 const HEARTBEAT_MS = 60_000;
-/** Absorbs the ~300 ms route lag behind the split layout (PLAN.md §12). */
+/** Absorbs the ~300 ms route lag behind the split layout (docs/DESIGN.md, Findings). */
 const FOCUS_SETTLE_MS = 250;
 const INPUT_THROTTLE_MS = 10_000;
 const MAX_QUEUE = 300;

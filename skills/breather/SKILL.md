@@ -1,22 +1,25 @@
 ---
 name: breather
-description: Read the Breather plugin's view of the user's thread-checking habits (loop score, watched threads, quiet window, daily stats) with `bb breather`. Use when the user asks how often they switch threads, whether now is a good time for a break, or for their focus stats.
+description: Read the Breather plugin's view of the user's thread-checking habits (loop score, watched threads, quiet window, daily stats, breaks) with `bb breather`, start a break, or snooze suggestions. Use when the user asks how often they switch threads, whether now is a good time for a break, for their focus stats, or to pause or take a break.
 ---
 
 # Breather
 
 Breather watches how the user moves between bb threads and records each
 *visit* (one continuous look at one thread while the bb window is in front).
-It stores thread ids, titles, statuses and timestamps, never message content.
-Phase 1 only observes. It does not suggest breaks yet.
+When the user keeps checking threads that are all busy, it suggests a short
+desk break in the bb window. It stores thread ids, statuses and timestamps,
+never message content.
 
 ## Commands
 
 ```sh
-bb breather status [--json]                  # now: loop score, watched threads, quiet window
-bb breather stats [--day | --week] [--json]  # today (default) or the last 7 days
+bb breather status [--json]                  # now: loop score, watched threads, quiet window, suggestion decision
+bb breather stats [--day | --week] [--json]  # today (default) or the last 7 days, including suggestions and breaks
 bb breather visits [--limit <n>] [--json]    # most recent visits, oldest first (default 30, max 500)
-bb breather forget --yes                     # delete all recorded visits and turns
+bb breather break [--calm | --move]          # start a break now in the bb window in front
+bb breather snooze <minutes> | off           # pause suggestions (1..1440 minutes), or resume
+bb breather forget --yes                     # delete all recorded history
 ```
 
 ## Reading the output
@@ -38,16 +41,20 @@ the bb window), `resume` (the view the window was already on when Breather
 started; not a user action).
 
 - **Loop score**: skims and peeks with a 5-minute half-life. Skims weigh 1.5,
-  peeks 1, pane hops half. Around 4 or more means the user is cycling through
-  threads.
-- **Quiet window**: every thread the user visited in the last hour is either
-  running with nothing to answer, or finished and read. Its length is the
-  soonest predicted finish, based on the median of past turn lengths (the
-  thread's own, then the provider's, then all, then a 2-minute default).
+  peeks 1, pane hops half. The default threshold is 4 (sensitivity Low 6,
+  High 2.5).
+- **Quiet window**: no watched thread (visited in the last hour, or on screen)
+  needs the user, and at least one is running. Its length is the soonest
+  predicted finish, from the median of past turn lengths.
+- **Suggestion line**: `status` ends with whether a suggestion would show
+  now, and if not, the first reason (snoozed, cooldown, daily limit, not at
+  the window, reading a finished thread, not looping, no quiet window, quiet
+  window too short).
 
 ## Guidance
 
 - Report what the numbers say plainly. Don't moralise about the user's habits.
+- Start a break only when the user asks for one.
 - `forget` deletes history permanently. Run it only when the user asks.
-- The setting `retainDays` (default 30) controls how long history is kept:
-  `bb plugin config breather set retainDays <n>`.
+- Settings live in `bb plugin config breather` (for example
+  `bb plugin config breather set dailyCap 3`).

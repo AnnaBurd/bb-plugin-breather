@@ -1,194 +1,101 @@
-# bb-plugin-breather
+# Breather
 
-Notices when you keep checking agent threads that don't need you yet, and
-suggests a short desk break (breathing, eye rest, stretches, desk exercises
-with rep counts) while they work. It ends the break as soon as a thread needs
-you.
+A [bb](https://getbb.app) plugin that notices when you keep clicking through
+agent threads that don't need you yet, and offers a one-minute desk break
+while they work.
 
-## Status: Phase 1, observe only
+## What it does
 
-Breather records how you move between threads, but it doesn't suggest breaks
-yet. It stores thread ids, titles, statuses and timestamps, never message
-content.
+**A suggestion, at the right moment.** When you've been checking threads
+that have nothing new for you, and the threads you're watching are expected
+to stay busy for a few minutes, Breather shows a small invitation in the
+middle of the window: one sentence about your own habit ("You've checked on
+your threads 6 times in 10 minutes."), a preview of the activity, and Start
+or Not now.
 
-- `app.tsx` → `src/app/Tracker.tsx`: an invisible `experimental_appOverlay`
-  in every bb window. It reports the focused thread (the focused split pane,
-  otherwise the route, settled for 250 ms), whether the window is in front,
-  throttled input, and the live thread list.
-- `server.ts`: turns those reports into **visits** stored in SQLite, each
-  classified as skim, peek, productive, attention, dwell or unknown. It also
-  records turn durations from `thread.active` → `experimental_thread.settled`.
-  After a reload it asks open windows for a snapshot.
-- `src/core/`: pure logic (classification, loop score, turn prediction, quiet
-  window, status and stats), unit-tested with `node --test`.
+It never interrupts while you're reading a finished thread, and it backs off
+after you say Not now.
+
+**One short activity.** Box breathing, three kinds of eye rest, a glass of
+water, a short walk, or one of 16 desk-safe stretches and exercises (no
+floor work, no equipment). A moving stick figure shows the movement, with a
+rep counter on a tempo or a timer. During a break nothing about your threads
+interrupts you. It ends with a kind word.
+
+You can also start a break any time: **Breather: Take a breather** in the
+command palette (Ctrl/Cmd+K).
+
+## Install
+
+From the bb marketplace (Settings → Plugins), or:
 
 ```sh
-bb plugin install .
-bb breather status            # loop score, watched threads, quiet window
-bb breather stats [--week]    # today or the last 7 days
-bb breather visits --limit 50
-bb breather forget --yes      # delete all history
+bb plugin install git:github.com/annaburd/bb-plugin-breather
 ```
 
-The setting `retainDays` (default 30) controls how long history is kept. Agents
-learn the commands from `skills/breather/SKILL.md`.
+Requires bb 0.52 or later.
+
+## Settings
+
+Settings → Plugins → Breather, or `bb plugin config breather`.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Suggest breaks | on | Turn suggestions off; manual breaks still work. |
+| Sensitivity | Normal | How much checking it takes (Low, Normal, High). |
+| Minimum quiet time | 3 min | Only suggest when no thread should need you for this long. |
+| Minutes between suggestions | 25 | Doubled after three dismissals in a row. |
+| Most suggestions per day | 6 | |
+| Break style | Mixed | Mixed, Move (exercises and stretches) or Calm (breathing, eyes, water, a walk). |
+| Exercises | Seated and standing | Or seated only. |
+| Rep counting | Auto-pace | Or count by hand (Rep done button or Space). |
+| Keep history for | 30 days | Older history is deleted daily. |
+
+## Commands
+
+```sh
+bb breather status [--json]                  # loop score, quiet window, why a suggestion would or wouldn't show
+bb breather stats [--day | --week] [--json]  # checking, focus and breaks for today or the last 7 days
+bb breather visits [--limit <n>] [--json]    # the most recent thread visits
+bb breather break [--calm | --move]          # start a break in the bb window now
+bb breather snooze <minutes> | off           # pause suggestions
+bb breather forget --yes                     # delete all recorded history
+```
+
+Agents in bb learn these from the bundled skill (`skills/breather`), so you
+can also ask an agent "how often did I check threads today?".
+
+## Privacy
+
+Everything stays in bb's own storage on the machine bb runs on. Breather
+records thread ids, statuses and timestamps, never message content, and
+sends nothing anywhere. Thread titles are shown in `bb breather status` but
+never written to disk.
+
+Breather is a wellbeing helper, not medical advice. Move gently and stop if
+anything hurts.
+
+## How it decides
+
+[docs/DESIGN.md](docs/DESIGN.md) covers the visit classes, the loop score,
+the quiet-window prediction, the exact suggestion rule, and the measurements
+that shaped them.
 
 ## Development
 
 ```sh
 npm install
-npm test            # unit tests (node --test, TypeScript stripped natively)
+npm test             # node --test, TypeScript run natively (Node 22.18+)
 npm run typecheck
-npm run build       # bb plugin build
-bb plugin dev       # rebuild and reload on save
+npm run build        # bb plugin build
+bb plugin install .  # install from this checkout
+bb plugin dev        # rebuild and reload on save
 ```
 
-The design, roadmap and probe findings are in [PLAN.md](PLAN.md).
+`src/core/` is pure logic with unit tests; `src/server/` holds the SQLite
+store, the coach and the CLI; `src/app/` holds the overlays. `components/ui/`
+and `lib/` are vendored bb UI components.
 
-## UI components
+## License
 
-`components/ui/` is vendored source you own (the shadcn model): edit the
-files freely — they never update out from under you. Add more from the BB
-component registry (the full shadcn set, version-matched to your BB install
-via the pinned ref in `components.json`):
-
-```
-npx shadcn add @bb/select @bb/table
-```
-
-Run `npm install` once before `bb plugin build` — the vendored components'
-npm deps bundle into your dist. React, and BB-shimmed packages like the
-radix portal primitives and `sonner` (`import { toast } from "sonner"`
-reaches BB's own toaster), are provided by the BB app at runtime and never
-bundled. Every shimmed package is declared in `devDependencies` at the
-host's version so those imports typecheck; keep them there (never in
-`dependencies`, which would bundle a second copy), and `bb plugin types`
-repins declared packages alongside the SDK; unused packages may be removed. Ship `dist/` (npm tarball or committed for
-git installs) so people installing your plugin never need npm.
-
-## Manifest
-
-`package.json` is the plugin manifest. Notable fields:
-
-- `bb.server` — backend entry (required).
-- `bb.app` — frontend entry. Delete it, `app.tsx`, `components/`,
-  `hooks/`, and `lib/` for a headless plugin.
-- `bb.skills` — skill roots; omitted here, so BB reads `skills/`. Each
-  directory with a `SKILL.md` is one skill, named after the directory.
-- `bb.name` and `bb.description` — required human-facing identity.
-- `keywords` and `bbMarketplace` — the public marketplace listing; see
-  [Publish](#publish). BB ignores both when it loads the plugin.
-- `bb.branding` — required; declare `icon` as a BB icon name or a
-  plugin-relative compact SVG, or declare `logo.light` (with optional
-  `logo.dark`). Logo assets must be relative `.svg`, `.png`, or
-  `.webp` files.
-- `engines.bb` — supported bb app version range.
-- `engines.bbPluginSdk` — the lowest plugin SDK you need (scaffold:
-  `>=0.6.255`). BB reads this as a floor, not a ceiling: a later
-  SDK in the same major still loads your plugin.
-- `dependencies` — every package your source imports that BB does not provide.
-  `bb plugin build` inlines them into `dist/`, and git installs resolve this
-  list alone, so a build-required package here rather than in
-  `devDependencies` is what keeps your plugin installable. `devDependencies`
-  is for types and tooling only (BB shims React, the portal primitives, and
-  `@get-bb/plugin-sdk` at runtime — never bundle them).
-
-Run `bb plugin build` before publishing git/npm installs. It writes
-`dist/server.js` + `server.meta.json` and `app.js` / `app.css` /
-`app.meta.json`. Each `*.meta.json` stamps SDK major/version,
-`artifactFormatVersion`, `pluginId`, `pluginVersion`, and
-`builtWith` so managed installs can verify the artifacts. `app.meta.json`
-also lists `runtimeSlots`, the shimmed host modules the bundle imports.
-
-## Store listing
-
-Two texts describe the plugin in the store. `bb.description` in package.json
-is the one-sentence hook on every browse card and the lead paragraph on the
-detail page; keep it under about 140 characters. `PLUGIN_OVERVIEW.md` is the
-same claim at length, shown in an Overview section under that paragraph.
-Rewrite the scaffold's copy for your plugin, and update it whenever
-`bb.description` changes, so the two never disagree.
-
-The public marketplace reads this file from your release. Keep it under 4000
-characters (aim for 700 to 1800) and use headings, paragraphs, emphasis, code,
-blockquotes, lists, thematic breaks, and absolute https links only — raw HTML,
-images, tables, footnotes, and task lists are rejected. Do not open with a
-`#` title or repeat `bb.description` verbatim; the page shows both
-directly above.
-
-## Publish
-
-Listing on the public marketplace is self-service, and listings are not
-reviewed by BB:
-
-1. Set `bbMarketplace.category` in package.json to a marketplace category
-   (`bb plugin publish --check` lists them). It is optional but
-   recommended: without one, people browsing by category miss the plugin.
-   Optionally add
-   `secondaryCategories` (up to 3) and `screenshots` (up to 6 relative
-   PNG, JPEG, or WebP paths, at least 1200 px wide and at most 2 MiB each).
-   Other `keywords` become search tags.
-2. Run `bb plugin publish --check`. It checks everything the marketplace
-   checks and prints the exact next steps. It never pushes or publishes.
-3. GitHub: give the public repository the `bb-plugin` topic, then push a
-   release tag such as `v0.1.0` (the `v` is required). npm: keep
-   `bb-plugin` in `keywords` and run `npm publish`.
-
-The listing appears within about 30 minutes. To update it, release a new
-version the same way.
-
-## Install
-
-From this directory (`bb plugin new` already ran the install; a fresh clone
-needs it):
-
-```
-npm install
-bb plugin install .
-```
-
-After editing sources, reload:
-
-```
-bb plugin reload breather
-```
-
-Or let `bb plugin dev` rebuild and reload on every save.
-
-## Configure
-
-```
-bb plugin config breather
-bb plugin config breather set showDone false
-bb plugin reload breather
-```
-
-## Types & API reference
-
-The plugin API ships as the npm package `@get-bb/plugin-sdk`, pinned to an
-exact version in `devDependencies` (`0.6.255` — the SDK of the BB
-that scaffolded this plugin). After `npm install`, the full surface is on disk
-at:
-
-```
-node_modules/@get-bb/plugin-sdk/bundled-types/bb-plugin-sdk.d.ts      # backend
-node_modules/@get-bb/plugin-sdk/bundled-types/bb-plugin-sdk-app.d.ts  # frontend
-```
-
-Your editor and `tsc` resolve `@get-bb/plugin-sdk` there through ordinary node
-resolution — no path mapping. These are readable declarations: open them for an
-exact signature.
-
-The SDK surface grows with every BB release, so the pin has to track the BB you
-actually run:
-
-```
-bb plugin types          # sync this plugin's SDK surface to the running BB
-bb plugin types --check  # CI: fail when it does not match
-```
-
-Ask BB to write plugins for you: the `bb-plugin-authoring` skill documents
-the whole surface with examples.
-
-Confused by the API, or need something the types don't explain? Clone the BB
-repo and read the source: <https://github.com/get-bb/bb>.
+[MIT](LICENSE)

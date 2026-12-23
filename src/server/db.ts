@@ -31,7 +31,7 @@ const MIGRATIONS = [
      outcome TEXT
    )`,
   `CREATE INDEX turns_started_at ON turns (started_at)`,
-  // Phase 2: nudges and breaks.
+  // Nudges and breaks.
   `CREATE TABLE nudges (
      id INTEGER PRIMARY KEY,
      shown_at INTEGER NOT NULL,
@@ -319,7 +319,7 @@ export function openDatabase(bb: BbPluginApi) {
       );
     },
 
-    // ---- nudges and breaks (Phase 2) ----------------------------------------
+    // ---- nudges and breaks ----------------------------------------
     insertNudge(nudge: { shownAt: number; windowId: string; loopScore: number; quietMs: number }): number {
       return Number(
         db

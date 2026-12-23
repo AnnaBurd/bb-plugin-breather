@@ -1,5 +1,5 @@
 // Turn-duration predictor: how long until a running thread likely needs
-// the user. Deliberately simple (medians) until Phase 1 data says otherwise.
+// the user. Deliberately simple (medians).
 
 export type TurnSample = {
   threadId: string;
