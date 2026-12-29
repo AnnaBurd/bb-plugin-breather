@@ -113,6 +113,14 @@ describe("coach", () => {
     assert.deepEqual(db.recentActivityIds(1), [plan!.activityIds[0]]);
   });
 
+  it("doesn't count a night away as time without a break", () => {
+    const first = coach.startManual("calm");
+    coach.finish(first.plan.breakId, "completed", []);
+    advance(22 * 60 * MIN);
+    db.visitStore.open({ windowId: "w1", threadId: "a", via: "navigate", arrival: "running", startedAt: clock - 20 * MIN });
+    assert.equal(coach.facts().sinceBreakMs, 20 * MIN);
+  });
+
   it("plays a shuffled activity when the suggestion passes one", async () => {
     coach.evaluate();
     const plan = await coach.respond(published[0]!.payload.nudgeId, "accept", "calf-raises");

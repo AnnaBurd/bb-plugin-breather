@@ -14,6 +14,7 @@ import {
 import type { InvitationFacts } from "../core/copy.ts";
 import type { Status } from "../core/report.ts";
 import { pickActivity, type ActivityStyle, type PostureSetting } from "../core/routine.ts";
+import { stretchStart, STRETCH_LOOKBACK_MS } from "../core/stretch.ts";
 import type { BreakPlan, NudgePayload } from "../shared/contract.ts";
 import type { BreakEndedBy, BreatherDb, NudgeOutcome } from "./db.ts";
 
@@ -141,14 +142,21 @@ export function createCoach(deps: CoachDeps) {
     return (byRecency.find((w) => w.present) ?? byRecency[0])?.windowId ?? null;
   }
 
+  /** Start of the current stretch without a break; null if there has never been one. */
+  function stretchStartedAt(at: number): number | null {
+    const lastBreak = deps.db.lastBreakAt();
+    if (lastBreak === null) return null;
+    return stretchStart(deps.db.visitsSince(at - STRETCH_LOOKBACK_MS), lastBreak, at);
+  }
+
   /** The numbers the suggestion shows. */
   function facts(status: Status, at: number): InvitationFacts {
-    const lastBreak = deps.db.lastBreakAt();
+    const stretchStarted = stretchStartedAt(at);
     return {
       checks: status.loop.recent.skim + status.loop.recent.peek,
       runningCount: status.watched.filter((t) => t.state === "running").length,
       untilMs: status.quiet.quiet ? Math.round(status.quiet.untilMs) : 0,
-      sinceBreakMs: lastBreak === null ? null : Math.max(0, at - lastBreak),
+      sinceBreakMs: stretchStarted === null ? null : Math.max(0, at - stretchStarted),
     };
   }
 
@@ -165,7 +173,7 @@ export function createCoach(deps: CoachDeps) {
     return breakLean({
       loopScore: status.loop.score,
       loopThreshold: nudgeConfig(deps.settings()).loopThreshold,
-      lastBreakAt: deps.db.lastBreakAt(),
+      stretchStartedAt: stretchStartedAt(at),
       now: at,
     });
   }

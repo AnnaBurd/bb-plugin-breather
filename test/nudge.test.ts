@@ -81,8 +81,8 @@ describe("decideNudge", () => {
 
 describe("breakLean", () => {
   it("leans calm when checking is frantic, move after a long sit", () => {
-    assert.equal(breakLean({ loopScore: 9, loopThreshold: 4, lastBreakAt: NOW - 10 * MIN, now: NOW }), "calm");
-    assert.equal(breakLean({ loopScore: 5, loopThreshold: 4, lastBreakAt: null, now: NOW }), "move");
-    assert.equal(breakLean({ loopScore: 5, loopThreshold: 4, lastBreakAt: NOW - 30 * MIN, now: NOW }), null);
+    assert.equal(breakLean({ loopScore: 9, loopThreshold: 4, stretchStartedAt: NOW - 10 * MIN, now: NOW }), "calm");
+    assert.equal(breakLean({ loopScore: 5, loopThreshold: 4, stretchStartedAt: null, now: NOW }), "move");
+    assert.equal(breakLean({ loopScore: 5, loopThreshold: 4, stretchStartedAt: NOW - 30 * MIN, now: NOW }), null);
   });
 });

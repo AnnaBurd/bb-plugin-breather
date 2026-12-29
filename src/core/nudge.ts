@@ -108,9 +108,9 @@ export function decideNudge(
 
 /** Which way a nudged break should lean (docs/DESIGN.md, Breaks). */
 export function breakLean(
-  input: { loopScore: number; loopThreshold: number; lastBreakAt: number | null; now: number },
+  input: { loopScore: number; loopThreshold: number; stretchStartedAt: number | null; now: number },
 ): "move" | "calm" | null {
   if (input.loopScore >= input.loopThreshold * 2) return "calm";
-  if (input.lastBreakAt === null || input.now - input.lastBreakAt >= 90 * 60_000) return "move";
+  if (input.stretchStartedAt === null || input.now - input.stretchStartedAt >= 90 * 60_000) return "move";
   return null;
 }

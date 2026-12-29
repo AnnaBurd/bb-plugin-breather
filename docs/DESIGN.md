@@ -100,6 +100,9 @@ screen, the window takes it back; a taken-back suggestion doesn't count
 toward the cooldown or the cap. An unanswered suggestion disappears after
 2 minutes.
 
+A stretch without a break starts at the last break, or when you came back
+from 30 minutes or more away from bb, whichever is later. Nights don't count.
+
 ## Breaks
 
 A break is one activity, picked at random with weights:

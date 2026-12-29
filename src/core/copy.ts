@@ -7,7 +7,7 @@ export type InvitationFacts = {
   runningCount: number;
   /** Predicted time until a thread needs the user. */
   untilMs: number;
-  /** Since the last break; null if there has never been one. */
+  /** Since the last break or long time away; null if there has never been a break. */
   sinceBreakMs: number | null;
 };
 
