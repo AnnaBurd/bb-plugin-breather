@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-breather",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Take a one-minute desk break while your agents work, instead of clicking through threads that don't need you yet.",
   "license": "MIT",
