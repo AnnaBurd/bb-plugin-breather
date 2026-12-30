@@ -60,6 +60,8 @@ const MIGRATIONS = [
      reps_done INTEGER,
      PRIMARY KEY (break_id, position)
    )`,
+  // Visits that ended because the user left the PC with bb in front.
+  `ALTER TABLE visits ADD COLUMN idle INTEGER NOT NULL DEFAULT 0`,
 ];
 
 /** "withdrawn": taken back before it was answered (you opened a finished thread). */
@@ -97,6 +99,7 @@ export type VisitRow = {
   dwellMs: number | null;
   acted: boolean;
   cls: VisitClass | null;
+  idle: boolean;
 };
 
 export type TurnRow = {
@@ -119,6 +122,7 @@ type RawVisit = {
   dwell_ms: number | null;
   acted: number;
   class: string | null;
+  idle: number;
 };
 
 type RawNudge = {
@@ -150,7 +154,7 @@ export function openDatabase(bb: BbPluginApi) {
      VALUES (@windowId, @threadId, @via, @arrival, @startedAt)`,
   );
   const closeVisit = db.prepare(
-    `UPDATE visits SET ended_at = @endedAt, dwell_ms = @dwellMs, acted = @acted, class = @cls
+    `UPDATE visits SET ended_at = @endedAt, dwell_ms = @dwellMs, acted = @acted, class = @cls, idle = @idle
      WHERE id = @id AND ended_at IS NULL`,
   );
   const visitsSince = db.prepare(
@@ -194,12 +198,13 @@ export function openDatabase(bb: BbPluginApi) {
     dwellMs: row.dwell_ms,
     acted: row.acted === 1,
     cls: row.class as VisitClass | null,
+    idle: row.idle === 1,
   });
 
   const visitStore: VisitStore = {
     open: (visit: OpenVisit) => Number(insertVisit.run(visit).lastInsertRowid),
     close: (rowId: number, visit: ClosedVisit) => {
-      closeVisit.run({ id: rowId, ...visit, acted: visit.acted ? 1 : 0 });
+      closeVisit.run({ id: rowId, ...visit, acted: visit.acted ? 1 : 0, idle: visit.idle ? 1 : 0 });
     },
   };
 

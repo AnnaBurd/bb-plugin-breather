@@ -1,7 +1,10 @@
 // Per-window visit state machine. A *visit* is one continuous stretch of
 // the user looking at one thread while the window is visible and focused.
+// A window left in front with no input is not being looked at: the visit
+// ends at the last input, and the next input starts a new one.
 // Storage is injected so the machine is unit-testable.
 import { arrivalState, classifyVisit, type ClassifyThresholds, DEFAULT_THRESHOLDS } from "./classify.ts";
+import { IDLE_MS } from "./stretch.ts";
 import type { ArrivalState, ThreadSnapshot, VisitClass, VisitVia } from "./types.ts";
 
 export type TrackerEvent =
@@ -31,6 +34,8 @@ export type ClosedVisit = {
   dwellMs: number;
   acted: boolean;
   cls: VisitClass;
+  /** Ended because the user stopped touching the PC with bb in front. */
+  idle?: boolean;
 };
 
 export interface VisitStore {
@@ -48,6 +53,8 @@ export type WindowState = {
   threadId: string | null;
   lastInputAt: number | null;
   visit: ActiveVisit | null;
+  /** In front, but the user stepped away from the PC; no visit is open. */
+  idle: boolean;
 };
 
 export type TrackerOptions = {
@@ -55,12 +62,15 @@ export type TrackerOptions = {
   staleMs: number;
   /** Input this recent makes a turn start count as the user acting. */
   actedInputMs: number;
+  /** In front without input for this long: the user stepped away. */
+  idleMs: number;
   thresholds: ClassifyThresholds;
 };
 
 export const DEFAULT_TRACKER_OPTIONS: TrackerOptions = {
   staleMs: 3 * 60_000,
   actedInputMs: 60_000,
+  idleMs: IDLE_MS,
   thresholds: DEFAULT_THRESHOLDS,
 };
 
@@ -97,6 +107,7 @@ export class VisitTracker {
         threadId: null,
         lastInputAt: null,
         visit: null,
+        idle: false,
       };
       this.windows.set(windowId, state);
     }
@@ -106,6 +117,9 @@ export class VisitTracker {
 
   apply(windowId: string, event: TrackerEvent): void {
     const state = this.touch(windowId, event.ts);
+    // Before the event itself: an input after a long pause ends the pause,
+    // it doesn't stretch the old visit across it.
+    this.closeIfIdle(state, event.ts);
     switch (event.type) {
       case "focus": {
         if (event.threadId === state.threadId) return;
@@ -129,6 +143,12 @@ export class VisitTracker {
       }
       case "input": {
         state.lastInputAt = event.ts;
+        // Back at the PC. "resume": the thread was already on screen, so
+        // this is not a switch and doesn't count toward the loop.
+        if (state.idle && isPresent(state) && state.threadId !== null) {
+          this.openVisit(state, state.threadId, "resume", null, event.ts);
+        }
+        state.idle = false;
         return;
       }
       case "threads": {
@@ -138,8 +158,9 @@ export class VisitTracker {
         return;
       }
       case "snapshot": {
+        // While idle there is no visit, and a repeated view is not a return.
         const sameView =
-          state.visit !== null && state.visit.threadId === event.threadId;
+          (state.visit !== null || state.idle) && state.threadId === event.threadId;
         state.visible = event.visible;
         state.focused = event.focused;
         if (sameView && isPresent(state)) return;
@@ -167,11 +188,14 @@ export class VisitTracker {
     }
   }
 
-  /** Close visits of windows that stopped reporting; returns removed ids. */
+  /** Close visits of idle windows and of windows that stopped reporting; returns removed ids. */
   expireStale(now: number): string[] {
     const removed: string[] = [];
     for (const [windowId, state] of this.windows) {
-      if (now - state.lastSeenAt <= this.options.staleMs) continue;
+      if (now - state.lastSeenAt <= this.options.staleMs) {
+        this.closeIfIdle(state, now);
+        continue;
+      }
       this.closeVisit(state, state.lastSeenAt);
       this.windows.delete(windowId);
       removed.push(windowId);
@@ -204,6 +228,29 @@ export class VisitTracker {
       startedAt: at,
     };
     state.visit = { ...open, id: this.store.open(open), acted: false };
+    state.idle = false;
+  }
+
+  /** End the visit at the last sign of the user once they've been idle. */
+  private closeIfIdle(state: WindowState, now: number): void {
+    const visit = state.visit;
+    if (visit === null) return;
+    const lastSignAt = Math.max(visit.startedAt, state.lastInputAt ?? 0);
+    if (now - lastSignAt < this.options.idleMs) return;
+    state.visit = null;
+    state.idle = true;
+    this.store.close(visit.id, {
+      endedAt: lastSignAt,
+      dwellMs: lastSignAt - visit.startedAt,
+      acted: visit.acted,
+      // Classified by how long the thread stayed up: opening a thread and
+      // walking off is not a skim.
+      cls: classifyVisit(
+        { arrival: visit.arrival, dwellMs: now - visit.startedAt, acted: visit.acted },
+        this.options.thresholds,
+      ),
+      idle: true,
+    });
   }
 
   private closeVisit(state: WindowState, at: number): void {

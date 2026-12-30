@@ -19,6 +19,11 @@ describe("stretchStart", () => {
     const visits = [visit(0, 2 * HOUR), visit(5 * MIN, 10 * MIN), visit(HOUR, HOUR + MIN), visit(2 * HOUR + 29 * MIN, null)];
     assert.equal(stretchStart(visits, -HOUR, 3 * HOUR), 0);
   });
+  it("restarts after a short pause only when the PC was idle", () => {
+    const back = visit(HOUR + 12 * MIN, null);
+    assert.equal(stretchStart([{ ...visit(0, HOUR), idle: true }, back], -HOUR, 2 * HOUR), HOUR + 12 * MIN);
+    assert.equal(stretchStart([visit(0, HOUR), back], -HOUR, 2 * HOUR), 0);
+  });
   it("is zero long with no recent visits", () => {
     assert.equal(stretchStart([], 0, 9 * HOUR), 9 * HOUR);
     assert.equal(stretchStart([visit(0, HOUR)], 0, 9 * HOUR), 9 * HOUR);

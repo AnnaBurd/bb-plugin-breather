@@ -101,7 +101,11 @@ toward the cooldown or the cap. An unanswered suggestion disappears after
 2 minutes.
 
 A stretch without a break starts at the last break, or when you came back
-from 30 minutes or more away from bb, whichever is later. Nights don't count.
+from a pause, whichever is later. A pause is 10 minutes or more with bb in
+front and no clicks, keys or scrolling (you left the PC), or 30 minutes or
+more away from bb (shorter gaps may be work in another app). Nights don't
+count. After 10 idle minutes the visit is closed at your last input, so idle
+time is left out of the time stats too.
 
 ## Breaks
 
@@ -136,7 +140,7 @@ Everything is stored in the plugin's local SQLite database through
 
 | Table | Contents |
 |---|---|
-| visits | thread id, window id, start, end, how you arrived, the thread's state on arrival, class |
+| visits | thread id, window id, start, end, how you arrived, the thread's state on arrival, class, whether it ended because you left the PC |
 | turns | thread id, provider id, start, end, outcome |
 | nudges | when shown, loop score, quiet estimate, outcome |
 | breaks, break_items | when, which activity, completed or not, reps |

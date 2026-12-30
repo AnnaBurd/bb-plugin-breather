@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { beforeEach, describe, it } from "node:test";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { Status } from "../src/core/report.ts";
+import { VisitTracker } from "../src/core/visits.ts";
 import { createCoach, NUDGE_TTL_MS, type CoachSettings } from "../src/server/coach.ts";
 import { openDatabase, type BreatherDb } from "../src/server/db.ts";
 
@@ -119,6 +120,19 @@ describe("coach", () => {
     advance(22 * 60 * MIN);
     db.visitStore.open({ windowId: "w1", threadId: "a", via: "navigate", arrival: "running", startedAt: clock - 20 * MIN });
     assert.equal(coach.facts().sinceBreakMs, 20 * MIN);
+  });
+
+  it("doesn't count time idle at the PC as time without a break", () => {
+    const first = coach.startManual("calm");
+    coach.finish(first.plan.breakId, "completed", []);
+    const tracker = new VisitTracker(db.visitStore);
+    const start = clock;
+    tracker.apply("w1", { type: "snapshot", ts: start, threadId: "a", visible: true, focused: true, target: null });
+    for (let m = 0; m <= 60; m += 5) tracker.apply("w1", { type: "input", ts: start + m * MIN });
+    // Gone for 45 minutes with bb still in front, then back for 5.
+    tracker.apply("w1", { type: "input", ts: start + 105 * MIN });
+    advance(110 * MIN);
+    assert.equal(coach.facts().sinceBreakMs, 5 * MIN);
   });
 
   it("plays a shuffled activity when the suggestion passes one", async () => {

@@ -124,6 +124,38 @@ describe("VisitTracker", () => {
     assert.equal(tracker.knows("w"), false);
   });
 
+  it("ends the visit at the last input when the PC is left with bb in front", () => {
+    const MIN = 60_000;
+    tracker.apply("w", { type: "input", ts: 2 * MIN });
+    // Heartbeats keep coming, nobody is there.
+    for (let t = 3 * MIN; t <= 12 * MIN; t += MIN) {
+      tracker.touch("w", t);
+      tracker.expireStale(t);
+    }
+    assert.equal(store.rows[0]!.endedAt, 2 * MIN);
+    assert.equal(store.rows[0]!.idle, true);
+    assert.equal(store.rows[0]!.cls, "dwell");
+    // A repeated snapshot is not the user coming back; input is.
+    tracker.apply("w", { type: "snapshot", ts: 14 * MIN, threadId: "a", visible: true, focused: true, target: thread("a") });
+    assert.equal(store.rows.length, 1);
+    tracker.apply("w", { type: "input", ts: 20 * MIN });
+    assert.equal(store.rows.length, 2);
+    assert.equal(store.rows[1]!.startedAt, 20 * MIN);
+    assert.equal(store.rows[1]!.via, "resume");
+  });
+
+  it("splits the visit when the first report after sleep is an input", () => {
+    tracker.apply("w", { type: "input", ts: 1_000 });
+    tracker.apply("w", { type: "input", ts: 40 * 60_000 });
+    assert.equal(store.rows[0]!.endedAt, 1_000);
+    assert.equal(store.rows[1]!.startedAt, 40 * 60_000);
+  });
+
+  it("keeps one visit through pauses shorter than the idle limit", () => {
+    for (let t = 0; t <= 60; t += 9) tracker.apply("w", { type: "input", ts: t * 60_000 });
+    assert.equal(store.rows.length, 1);
+  });
+
   it("tracks windows independently", () => {
     tracker.apply("v", { type: "snapshot", ts: 100, threadId: "b", visible: true, focused: true, target: thread("b") });
     focus(2_000, "c", thread("c"));
